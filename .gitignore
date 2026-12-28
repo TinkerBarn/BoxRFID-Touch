@@ -28,6 +28,7 @@
 /tmp/
 /screenshots/UI/
 /.build/
+/Release/temporary-firmware-builds/
 
 # macOS metadata
 .DS_Store
@@ -38,3 +39,4 @@ Icon?
 .Spotlight-V100/
 .Trashes/
 .fseventsd/
+!/source/boxrfid-spoolman/

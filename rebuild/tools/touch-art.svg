@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96" height="96" viewBox="0 0 96 96">
+  <!-- The spool winds are translucent, so the LVGL swatch supplies the filament colour. -->
+  <defs>
+    <linearGradient id="rim" x2="0.35" y2="1">
+      <stop stop-color="#96adbc"/><stop offset=".23" stop-color="#41576a"/><stop offset=".48" stop-color="#16283c"/><stop offset=".86" stop-color="#07111d"/><stop offset="1" stop-color="#263c4d"/>
+    </linearGradient>
+    <linearGradient id="disk" x2=".15" y2="1">
+      <stop stop-color="#354c5e"/><stop offset=".6" stop-color="#172638"/><stop offset="1" stop-color="#0d1926"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".12"/><stop offset=".19" stop-color="white" stop-opacity=".55"/>
+      <stop offset=".42" stop-color="white" stop-opacity=".03"/><stop offset=".56" stop-color="#00142b" stop-opacity=".04"/>
+      <stop offset=".94" stop-color="#00142b" stop-opacity=".65"/><stop offset="1" stop-color="#00142b" stop-opacity=".35"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#000818" stop-opacity=".55"/><stop offset="1" stop-color="#000818" stop-opacity="0"/>
+    </radialGradient>
+    <path id="coil" fill="none" stroke="#041729" stroke-width=".75" stroke-opacity=".33" d="M0 -23 a15 23 0 0 0 0 46"/>
+    <g id="ribs">
+      <use xlink:href="#coil"/><use xlink:href="#coil" x="2"/><use xlink:href="#coil" x="4"/><use xlink:href="#coil" x="6"/>
+      <use xlink:href="#coil" x="8"/><use xlink:href="#coil" x="10"/><use xlink:href="#coil" x="12"/><use xlink:href="#coil" x="14"/>
+      <use xlink:href="#coil" x="16"/><use xlink:href="#coil" x="18"/><use xlink:href="#coil" x="20"/><use xlink:href="#coil" x="22"/>
+      <use xlink:href="#coil" x="24"/><use xlink:href="#coil" x="26"/><use xlink:href="#coil" x="28"/><use xlink:href="#coil" x="30"/>
+    </g>
+    <g id="spoke">
+      <path d="M-6 -19 A20 20 0 0 1 6 -19 L3 -11 A12 12 0 0 0 -3 -11 Z" fill="#050e1a" stroke="#3b5261" stroke-width=".65"/>
+    </g>
+  </defs>
+  <ellipse cx="46" cy="63" rx="43" ry="9" fill="url(#shadow)"/>
+  <g transform="translate(46 35) rotate(-12)">
+    <path d="M-16 -29 a20 29 0 1 0 0 58 h3 a20 29 0 1 1 0 -58Z" fill="url(#rim)" stroke="#071626" stroke-width=".8"/>
+    <!-- Cut out the centre of the back flange so the true colour shows through. -->
+    <path fill-rule="evenodd" d="M-13 -29 a20 29 0 1 0 0 58 q10 0 16 -11 l-8 0 q-4 5 -8 5 a15 23 0 1 1 0 -46 q5 0 8 5 l8 0 q-6 -11 -16 -11" fill="url(#disk)"/>
+    <path d="M-13 -23 a15 23 0 0 0 0 46 h32 v-46Z" fill="url(#gloss)"/>
+    <use xlink:href="#ribs" x="-13"/>
+    <path d="M16 -29 a20 29 0 1 0 0 58 h4 a20 29 0 1 1 0 -58Z" fill="url(#rim)" stroke="#071626" stroke-width=".8"/>
+    <g transform="translate(20 0) scale(.67 1)">
+      <circle r="28.75" fill="url(#disk)" stroke="#7993a6" stroke-width=".95"/>
+      <circle r="25" fill="none" stroke="#0a1827" stroke-width="2"/>
+      <circle r="23.5" fill="none" stroke="#4a6070" stroke-width=".8"/>
+      <use xlink:href="#spoke"/><use xlink:href="#spoke" transform="rotate(60)"/><use xlink:href="#spoke" transform="rotate(120)"/>
+      <use xlink:href="#spoke" transform="rotate(180)"/><use xlink:href="#spoke" transform="rotate(240)"/><use xlink:href="#spoke" transform="rotate(300)"/>
+      <circle r="9" fill="#061321" stroke="#526778" stroke-width="1.5"/>
+      <ellipse cx="-2" cy="0" rx="5" ry="6.8" fill="#253b4d"/>
+      <circle cx="0" cy="-26.5" r="1.2" fill="#8ca7b7"/>
+      <circle cx="0" cy="26.5" r="1.2" fill="#8ca7b7"/>
+    </g>
+  </g>
+  <g fill="none" stroke="#72e5d1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(0 72)">
+      <path d="M5 4Q-2 12 5 20 M9 7Q5 12 9 17 M19 4Q26 12 19 20 M15 7Q19 12 15 17"/>
+      <circle cx="12" cy="12" r="1.6" fill="#72e5d1" stroke="none"/>
+    </g>
+    <g transform="translate(24 72)" stroke="#84c9ff">
+      <path d="M5 3h14v5H5z M3 9h18 M5 10l4 5h6l4-5 M12 16v2 M8 21h8"/>
+    </g>
+    <g transform="translate(48 72)" stroke="#c5afff">
+      <ellipse cx="12" cy="5.5" rx="8" ry="3"/>
+      <path d="M4 5.5v13c0 4 16 4 16 0v-13 M4 12c0 4 16 4 16 0"/>
+    </g>
+    <g transform="translate(72 72)">
+      <path d="M4 16L17 3Q18 2 19 3L21 5Q22 6 21 7L8 20L3 21Z M15 5l4 4 M4 16l4 4 M13 21h8"/>
+    </g>
+  </g>
+</svg>

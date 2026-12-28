@@ -400,3 +400,13 @@ If you need a Windows desktop program, see [BoxRFID](https://github.com/TinkerBa
 ## License
 
 CC BY-NC-SA 4.0
+
+## BoxRFID Touch V5.0.0
+
+V5.0.0 starts the new LVGL touch firmware line on the ESP32 CYD. It brings the
+Spoolman browser, Snapmaker U1 toolhead workflows, RFID tag reading and assignment,
+Wi-Fi setup, and the local web dashboard together in one firmware. The previous
+V4.2.1 OpenSpool release remains available as a fallback.
+
+- [PlatformIO build instructions](rebuild/README.md)
+- [V5.0.0 firmware package](firmware/boxrfid-touch/V5.0.0/README.md)
