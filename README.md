@@ -103,6 +103,10 @@ See [rebuild/README.md](rebuild/README.md) for project notes.
 
 If you need a Windows desktop program, see [BoxRFID](https://github.com/TinkerBarn/BoxRFID).
 
+## Acknowledgements
+
+V5.0.0 was inspired by the excellent [SpoolmanScale project](https://github.com/Niko11111/SpoolmanScale), especially its thoughtful touchscreen experience and Spoolman workflows. A big thank you to [Niko (@Niko11111)](https://github.com/Niko11111) for creating and sharing the project. See also the [SpoolmanScale documentation](https://niko11111.github.io/SpoolmanScale-Docs/).
+
 ## License
 
 CC BY-NC-SA 4.0
