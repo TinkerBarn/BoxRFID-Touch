@@ -74,6 +74,54 @@ GPIO 27             -> SDA
 GPIO 22             -> SCL
 ```
 
+## Build the BoxRFID-Touch device
+
+The enclosure and electronics can be assembled with the parts below. The
+step-by-step photo sequence shows the wiring, mounting and finished device.
+
+### Bill of materials
+
+- **ESP32-2432S028R CYD**
+  ([Amazon Germany](https://www.amazon.de/dp/B0CG2WQGP9) · [Amazon USA](https://www.amazon.com/dp/B0DNM4SKSJ))
+- **PN532 NFC/RFID module**
+  ([Amazon Germany](https://www.amazon.de/dp/B0D86CPN5J) · [Amazon USA](https://www.amazon.com/dp/B01I1J17LC))
+- **Female-to-female USB-C data cable**
+  ([Amazon Germany](https://www.amazon.de/dp/B0DSLNJMDR) · [Amazon USA](https://www.amazon.com/dp/B0C1X7P9K2))
+- Jumper wires
+- Optional USB-C switch
+  ([Amazon Germany](https://www.amazon.de/dp/B0CG11Y3MD) · [Amazon USA](https://www.amazon.com/dp/B0F23RKY9Z))
+- [3D-printed BoxRFID-Touch case on MakerWorld](https://makerworld.com/de/models/2518866-boxrfid-case-rfid-reader-writer-for-qidi-box#profileId-2770921)
+
+### Assembly photos
+
+Set the PN532 module to **I²C mode** first and connect it according to the wiring
+table above. The photos show the parts, cable connections, case assembly and
+the finished device.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="screenshots/Electronic%20parts.jpeg" height="180" alt="Electronic parts"><br><sub>Electronic parts</sub></td>
+    <td align="center"><img src="screenshots/PN532-I2C.jpeg" height="180" alt="Set PN532 to I2C mode"><br><sub>Set PN532 to I²C mode</sub></td>
+    <td align="center"><img src="screenshots/Cable%20connection.jpeg" height="180" alt="Connect the cables"><br><sub>Connect the cables</sub></td>
+    <td align="center"><img src="screenshots/Detail%20cable.jpeg" height="180" alt="ESP32 cable detail"><br><sub>ESP32 cable detail</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/Detail%20PN532.jpeg" height="180" alt="PN532 wiring detail"><br><sub>PN532 wiring detail</sub></td>
+    <td align="center"><img src="screenshots/Place%20PN532.jpeg" height="180" alt="Place the PN532"><br><sub>Place the PN532</sub></td>
+    <td align="center"><img src="screenshots/Mount%20CYD.jpeg" height="180" alt="Mount the CYD"><br><sub>Mount the CYD</sub></td>
+    <td align="center"><img src="screenshots/Close%20Case.jpeg" height="180" alt="Close the case"><br><sub>Close the case</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/Front.jpeg" height="180" alt="Finished device front"><br><sub>Front</sub></td>
+    <td align="center"><img src="screenshots/Back.jpeg" height="180" alt="Finished device back"><br><sub>Back</sub></td>
+    <td align="center"><img src="screenshots/Side.jpeg" height="180" alt="Finished device side"><br><sub>Side</sub></td>
+    <td align="center"><img src="screenshots/Mounted.jpeg" height="180" alt="Mounted device"><br><sub>Mounted device</sub></td>
+  </tr>
+</table>
+
+The complete set of build and device photos is in the [`screenshots/`](screenshots/)
+folder.
+
 ## Firmware files
 
 - [V5.0.0 Web Installer package](firmware/boxrfid-touch/V5.0.0/README.md)
@@ -90,14 +138,6 @@ pio run -d rebuild
 ```
 
 See [rebuild/README.md](rebuild/README.md) for project notes.
-
-## Bill of materials
-
-- ESP32-2432S028R CYD
-- PN532 NFC/RFID module
-- Female-to-female USB data cable
-- Jumper wires
-- Optional USB-C switch and case: [BoxRFID-Touch case on MakerWorld](https://makerworld.com/de/models/2518866-boxrfid-case-rfid-reader-writer-for-qidi-box#profileId-2770921)
 
 ## Related project
 
