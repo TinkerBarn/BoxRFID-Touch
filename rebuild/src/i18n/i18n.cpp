@@ -48,7 +48,7 @@ const char* const kGerman[kKeyCount] = {
   "Automatik: EIN", "Automatik: AUS", "k.A.", "Material-ID",
   "Farb-ID", "Hersteller-ID", "Düse", "Trockenbox", "Druckbett", "Gewicht",
   "Durchmesser", "Weitere Farben", "Spulentyp", "WLAN-Details", "Empfang",
-  "Tag-Rohdaten", "OpenSpool Basic", "IP-Adresse", "Alpha",
+  "Tag-Rohdaten", "OpenSpool Basic", "IP-Adresse", "Transparenz",
   "QIDI-Katalog (Plus 4)",
   "Lade eine CFG-Datei hoch oder rufe sie direkt vom Drucker ab. Der Import ersetzt die QIDI-Listen auf BoxRFID.",
   "Katalog hochladen",
@@ -141,7 +141,29 @@ const char* const kGerman[kKeyCount] = {
   "Tag ist bereits mit dieser Spule verknüpft.", "Verknüpfung von anderer Spule hierher verschieben?",
   "Dieser Tag ist bereits einer Spule in Spoolman zugewiesen.", "Tag-Verknüpfung löschen",
   "Diese Tag-UIDs entfernen?", "Entfernen", "UID verschieben?", "Verschieben",
-  "Spulen-ID suchen", "Diese Spulen-ID wurde in Spoolman nicht gefunden."
+  "Spulen-ID suchen", "Diese Spulen-ID wurde in Spoolman nicht gefunden.",
+  "Bildschirmfotos",
+  "Bilder an der Titelleiste verschieben. Zum Speichern eine Aufnahme auswählen. Beim Neuladen werden alle Aufnahmen entfernt.",
+  "Bildschirm abrufen",
+  "PNG speichern",
+  "Bild wird erfasst ...",
+  "Bildschirmfoto fehlgeschlagen. Erwartet werden 320 x 240 Pixel.",
+  "Serielles Protokoll",
+  "Die letzten 3 KiB der seriellen Ausgabe werden angezeigt.",
+  "Log aktivieren",
+  "Log deaktivieren",
+  "Log leeren",
+  "Aktiv",
+  "Inaktiv",
+  "Status unbekannt",
+  "Netzwerke suchen",
+  "Bevorzugter Zugangspunkt (BSSID)",
+  "Zugangspunkte suchen",
+  "Automatisch · stärkstes Signal",
+  "WLAN gespeichert. Verbindung wird hergestellt.",
+  "Keine WLAN-Netze gefunden.",
+  "WLAN-Anfrage fehlgeschlagen.",
+  "Basic", "Standard", "Extended", "Zusatzfarbe %u"
 };
 
 const char* const kEnglish[kKeyCount] = {
@@ -181,7 +203,7 @@ const char* const kEnglish[kKeyCount] = {
   "Auto: ON", "Auto: OFF", "N/A", "Material ID", "Color ID",
   "Manufacturer ID", "Nozzle", "Dry box", "Bed", "Weight", "Diameter",
   "Additional colors", "Spool type", "Wi-Fi details", "Signal", "Raw tag data",
-  "OpenSpool Basic", "IP address", "Alpha",
+  "OpenSpool Basic", "IP address", "Transparency",
   "QIDI catalog (Plus 4)",
   "Upload a CFG file or fetch it from the printer. Importing replaces the QIDI lists on BoxRFID.",
   "Import file",
@@ -274,7 +296,29 @@ const char* const kEnglish[kKeyCount] = {
   "Tag is already linked to this spool.", "Move the link from another spool here?",
   "This tag is already assigned to a spool in Spoolman.", "Delete tag links",
   "Remove these tag UIDs?", "Remove", "Move UID?", "Move",
-  "Search spool ID", "This spool ID was not found in Spoolman."
+  "Search spool ID", "This spool ID was not found in Spoolman.",
+  "Screenshots",
+  "Drag the title bar to move an image. Select a capture to save it. Reloading clears all captures.",
+  "Capture screen",
+  "Save PNG",
+  "Capturing screen ...",
+  "Capture failed. Expected 320 x 240 pixels.",
+  "Serial log",
+  "Shows the most recent 3 KiB of serial output.",
+  "Enable log",
+  "Disable log",
+  "Clear log",
+  "Active",
+  "Inactive",
+  "Status unknown",
+  "Scan networks",
+  "Preferred access point (BSSID)",
+  "Scan access points",
+  "Automatic · strongest signal",
+  "Wi-Fi saved. Connecting.",
+  "No networks found.",
+  "Wi-Fi request failed.",
+  "Basic", "Standard", "Extended", "Extra color %u"
 };
 
 const char* const kFrench[kKeyCount] = {
@@ -310,7 +354,7 @@ const char* const kFrench[kKeyCount] = {
   "Aucune", "Copier le tag", "Automatique : OUI", "Automatique : NON",
   "N/D", "ID matériau", "ID couleur", "ID fabricant", "Buse", "Boîte de séchage",
   "Plateau", "Poids", "Diamètre", "Couleurs supplémentaires", "Type de bobine", "Détails Wi-Fi",
-  "Réception", "Données brutes du tag", "OpenSpool Basic", "Adresse IP", "Alpha",
+  "Réception", "Données brutes du tag", "OpenSpool Basic", "Adresse IP", "Transparence",
   "Catalogue QIDI (Plus 4)",
   "Envoyez un fichier CFG ou récupérez-le depuis l'imprimante. L'import remplace les listes QIDI sur BoxRFID.",
   "Importer le fichier",
@@ -404,7 +448,29 @@ const char* const kFrench[kKeyCount] = {
   "Le tag est déjà associé à cette bobine.", "Déplacer l'association d'une autre bobine ici ?",
   "Ce tag est déjà associé à une bobine dans Spoolman.", "Supprimer les associations de tags",
   "Supprimer ces UID de tag ?", "Supprimer", "Déplacer l'UID ?", "Déplacer",
-  "Chercher ID bobine", "Cet ID de bobine est introuvable dans Spoolman."
+  "Chercher ID bobine", "Cet ID de bobine est introuvable dans Spoolman.",
+  "Captures d’écran",
+  "Déplacez l’image par sa barre de titre. Sélectionnez une capture pour la sauvegarder. Recharger efface les captures.",
+  "Capturer l’écran",
+  "Enregistrer PNG",
+  "Capture en cours ...",
+  "Capture impossible. Taille attendue : 320 x 240 pixels.",
+  "Journal série",
+  "Affiche les 3 derniers Kio de la sortie série.",
+  "Activer",
+  "Désactiver",
+  "Effacer",
+  "Actif",
+  "Inactif",
+  "État inconnu",
+  "Chercher des réseaux",
+  "Point d’accès préféré (BSSID)",
+  "Chercher les points d’accès",
+  "Automatique · meilleur signal",
+  "Wi-Fi enregistré. Connexion en cours.",
+  "Aucun réseau disponible.",
+  "Échec de la requête Wi-Fi.",
+  "Basic", "Standard", "Extended", "Couleur %u"
 };
 
 static_assert(sizeof(kGerman) / sizeof(kGerman[0]) == kKeyCount,
@@ -461,6 +527,45 @@ const char* tr(Key key) {
 const char* webLabelName(Key key) {
   switch (key) {
 #define WEB_LABEL(name) case Key::name: return #name
+    WEB_LABEL(WifiSearch);
+    WEB_LABEL(WifiPreferred);
+    WEB_LABEL(WifiScanAp);
+    WEB_LABEL(WifiAuto);
+    WEB_LABEL(WifiJoining);
+    WEB_LABEL(WifiEmpty);
+    WEB_LABEL(WifiFailed);
+    WEB_LABEL(WifiName);
+    WEB_LABEL(Password);
+    WEB_LABEL(SaveAndConnect);
+    WEB_LABEL(LogTitle);
+    WEB_LABEL(LogHelp);
+    WEB_LABEL(LogEnable);
+    WEB_LABEL(LogDisable);
+    WEB_LABEL(LogClear);
+    WEB_LABEL(LogActive);
+    WEB_LABEL(LogInactive);
+    WEB_LABEL(LogUnknown);
+    WEB_LABEL(ShotTitle);
+    WEB_LABEL(ShotHelp);
+    WEB_LABEL(ShotCapture);
+    WEB_LABEL(ShotSave);
+    WEB_LABEL(ShotBusy);
+    WEB_LABEL(ShotFailed);
+    WEB_LABEL(Overview);
+    WEB_LABEL(TagRead);
+    WEB_LABEL(TagWrite);
+    WEB_LABEL(Settings);
+    WEB_LABEL(InPlan);
+    WEB_LABEL(System);
+    WEB_LABEL(SetupWifi);
+    WEB_LABEL(Wifi);
+    WEB_LABEL(IpAddress);
+    WEB_LABEL(Connections);
+    WEB_LABEL(Firmware);
+    WEB_LABEL(FirmwareVersion);
+    WEB_LABEL(FirmwareFile);
+    WEB_LABEL(InstallFirmware);
+    WEB_LABEL(WriteFlowPlanned);
     WEB_LABEL(U1Toolheads);
     WEB_LABEL(Spoolman);
     WEB_LABEL(Unspecified);

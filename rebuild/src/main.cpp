@@ -3,6 +3,8 @@
 #include <atomic>
 #include <memory>
 #include <esp_system.h>
+#include <driver/uart.h>
+#include <esp32/rom/ets_sys.h>
 #include "services/sd_card.h"
 #include <WebServer.h>
 #include <HTTPClient.h>
@@ -26,6 +28,12 @@
 #include "services/integration.h"
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
+#ifndef BOXRFID_VERSION
+#define BOXRFID_VERSION "dev"
+#endif
+#ifndef BOXRFID_BUILD_NUMBER
+#define BOXRFID_BUILD_NUMBER "dev"
+#endif
 #include <lvgl.h>
 #include "ui/touch_ui.h"
 #include "ui/palette.h"
@@ -46,33 +54,86 @@ static constexpr int TOUCH_MOSI = 32;
 static TFT_eSPI tft;
 static SPIClass touchscreenSPI(VSPI);
 static XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
-// Mirror application messages to a bounded in-memory web log when enabled.
-class WebLog : public Print {
+// The UART and ROM log callbacks can run on either core. They only copy bytes
+// into the ring. HTTP serialization and SD writes run outside the spinlock.
+static void IRAM_ATTR captureRomChar(char c);
+class WebLog {
  public:
-  bool enabled = false;
-  char data[896] = {};
-  size_t used = 0;
-  char pending[256] = {};
-  size_t pendingUsed = 0;
-  using Print::write;
-  size_t write(uint8_t c) override {
-    Serial.write(c);
-    if (enabled) {
-      if (used == sizeof(data) - 1) {
-        size_t drop = 0;
-        while (drop < used && data[drop++] != '\n') {}
-        memmove(data, data + drop, used - drop);
-        used -= drop;
-      }
-      data[used++] = static_cast<char>(c);
-      data[used] = 0;
-      if (pendingUsed < sizeof(pending)) pending[pendingUsed++] = static_cast<char>(c);
-    }
-    return 1;
+  static constexpr size_t capacity = 3072;
+  std::atomic<bool> enabled{false};
+
+  // Reserve internal, byte-addressable RAM only on first use. ROM logging
+  // can run while the flash cache is unavailable. Keep the last snapshot on stop.
+  bool start() {
+    if (!data_) data_ = static_cast<char*>(heap_caps_malloc(capacity, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (!data_) return false;
+    enabled.store(true);
+    ets_install_putc2(captureRomChar);
+    return true;
   }
-  void clear() { used = 0; data[0] = 0; pendingUsed = 0; }
+
+  void append(const char* bytes, size_t count);
+
+  void clear() {
+    portENTER_CRITICAL(&mux_);
+    used_ = head_ = pending_ = 0;
+    portEXIT_CRITICAL(&mux_);
+  }
+
+  size_t snapshot(char* output, bool drainSd = false) {
+    portENTER_CRITICAL(&mux_);
+    size_t count = drainSd ? pending_ : used_;
+    size_t start = (head_ + capacity - count) % capacity;
+    size_t first = min(count, capacity - start);
+    if (count) {
+      memcpy(output, data_ + start, first);
+      if (first < count) memcpy(output + first, data_, count - first);
+    }
+    if (drainSd) pending_ = 0;
+    portEXIT_CRITICAL(&mux_);
+    output[count] = 0;
+    return count;
+  }
+
+  bool flushDue(bool timer) {
+    portENTER_CRITICAL(&mux_);
+    bool due = pending_ && (timer || pending_ >= capacity / 2 || !enabled.load());
+    portEXIT_CRITICAL(&mux_);
+    return due;
+  }
+
+ private:
+  portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+  char* data_ = nullptr;
+  size_t head_ = 0, used_ = 0, pending_ = 0;
 };
+void IRAM_ATTR WebLog::append(const char* bytes, size_t count) {
+  if (!enabled.load(std::memory_order_acquire)) return;
+  if (count > capacity) { bytes += count - capacity; count = capacity; }
+  portENTER_CRITICAL_SAFE(&mux_);
+  if (enabled.load(std::memory_order_relaxed)) {
+    size_t first = count < capacity - head_ ? count : capacity - head_;
+    memcpy(data_ + head_, bytes, first);
+    if (first < count) memcpy(data_, bytes + first, count - first);
+    head_ += count;
+    if (head_ >= capacity) head_ -= capacity;
+    used_ = used_ + count < capacity ? used_ + count : capacity;
+    pending_ = pending_ + count < capacity ? pending_ + count : capacity;
+  }
+  portEXIT_CRITICAL_SAFE(&mux_);
+}
+
 static WebLog appLog;
+
+// HardwareSerial and libraries use UART0, while Arduino log_printf uses the
+// ROM's second output channel. Neither hook writes back into the console.
+extern "C" int __real_uart_write_bytes(uart_port_t port, const void* src, size_t size);
+extern "C" int __wrap_uart_write_bytes(uart_port_t port, const void* src, size_t size) {
+  const int written = __real_uart_write_bytes(port, src, size);
+  if (port == UART_NUM_0 && written > 0) appLog.append(static_cast<const char*>(src), written);
+  return written;
+}
+static void IRAM_ATTR captureRomChar(char c) { appLog.append(&c, 1); }
 static WebServer server(80);
 static DNSServer dnsServer;
 static Preferences preferences;
@@ -157,6 +218,7 @@ static void integrationWorker(void*) {
   vTaskDelete(nullptr);
 }
 static bool webStarted=false;
+static bool integrationUiRefreshPending=false;
 static bool mdnsStarted=false;
 static Adafruit_PN532 nfc(PN532_SDA, PN532_SCL);
 static bool nfcReady = false;
@@ -404,7 +466,7 @@ static void sendQidiCatalogSummary(int status=200) {
   String body; serializeJson(result,body); server.send(status,"application/json",body);
 }
 
-static const char WIFI_PAGE[] PROGMEM = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><style>body{background:#08111c;color:#eff7fa;font:16px system-ui;padding:20px}.card{max-width:620px;margin:auto;padding:22px;background:#142535;border:1px solid #345064;border-radius:18px}input,select,button{box-sizing:border-box;width:100%;margin:8px 0;padding:13px;border-radius:9px;border:1px solid #345064;background:#09131d;color:white;font:inherit}button{background:#19d8ce;color:#05201f;font-weight:700}.muted{color:#99adbb}.back{display:inline-block;margin-top:18px;padding:12px 20px;border-radius:10px;background:#1a3040;border:1px solid #345064;color:#eff7fa;text-decoration:none;font-weight:700}</style><main class=card><h1>WLAN</h1><p id=state class=muted></p><button id=changeWifi onclick="E('join').hidden=!E('join').hidden;scan()">WLAN verbinden</button><section id=join hidden><h2>WLAN-Netzwerk auswählen</h2><select id=net></select><button onclick="scan()">Netzwerke suchen</button><label>Kennwort<input id=pw type=password maxlength=64></label><button onclick="join()">Verbinden und speichern</button></section><section id=ap hidden><h2>Zugangspunkt für dieses WLAN</h2><p class=muted>Wähle einen bevorzugten Zugangspunkt. Ist er beim Start nicht erreichbar, verbindet sich BoxRFID mit dem stärksten verfügbaren Zugangspunkt.</p><select id=aps></select><button onclick="scanAp()">Zugangspunkte aktualisieren</button><button onclick="saveAp()">Zugangspunkt speichern</button></section><p id=msg></p><a class=back href=/>Zurück</a></main><script>const E=id=>document.getElementById(id);async function scan(){E('msg').textContent='Suche WLAN-Netze …';try{let a=await(await fetch('/api/wifi/scan')).json(),s=E('net');s.innerHTML='';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' · '+n.rssi+' dBm';s.appendChild(o)});E('msg').textContent=a.length?'Netzwerk auswählen und Kennwort eingeben.':'Keine WLAN-Netze gefunden.'}catch(e){E('msg').textContent='WLAN-Suche fehlgeschlagen.'}}async function scanAp(){let ssid=E('state').dataset.ssid;let a=await(await fetch('/api/wifi/scan?ssid='+encodeURIComponent(ssid))).json(),s=E('aps');s.innerHTML='<option value="">Automatisch · stärkster Zugangspunkt</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.bssid;o.textContent=n.bssid+' · '+n.rssi+' dBm';s.appendChild(o)});if(E('state').dataset.saved){let found=false;for(const o of s.options)if(o.value.toLowerCase()===E('state').dataset.saved.toLowerCase()){o.selected=true;found=true}if(!found){let o=document.createElement('option');o.value=E('state').dataset.saved;o.textContent=E('state').dataset.saved+' · gespeichert, derzeit nicht sichtbar';o.selected=true;s.appendChild(o)}}E('msg').textContent='Zugangspunkte aktualisiert.'}async function join(){let r=await fetch('/api/wifi/join',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ssid='+encodeURIComponent(E('net').value)+'&password='+encodeURIComponent(E('pw').value)});E('msg').textContent=await r.text()}async function saveAp(){let r=await fetch('/api/wifi/bssid',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'bssid='+encodeURIComponent(E('aps').value)});E('msg').textContent=await r.text()}fetch('/api/wifi/info').then(r=>r.json()).then(d=>{E('state').textContent=d.connected?'Verbunden mit '+d.ssid+' · '+d.bssid+' · '+d.rssi+' dBm':'Nicht mit WLAN verbunden';E('state').dataset.ssid=d.ssid||'';E('state').dataset.saved=d.bssid||'';E('ap').hidden=!d.connected;E('changeWifi').hidden=!d.connected;E('join').hidden=true;if(d.connected)scanAp();else{E('join').hidden=false;scan()}}).catch(()=>scan())</script>)HTML";
+
 
 
 
@@ -524,7 +586,7 @@ static void saveWriteDefaults() {
   lastDefaultsWritten = written;
   lastDefaultsExpected = json.length();
   strlcpy(lastDefaultsKey, key, sizeof(lastDefaultsKey));
-  appLog.printf("Write defaults saved: key=%s bytes=%u/%u brand='%s' material='%s' color='%s'\n",
+  Serial.printf("Write defaults saved: key=%s bytes=%u/%u brand='%s' material='%s' color='%s'\n",
                 key, unsigned(written), unsigned(json.length()), writeDraft.brand,
                 writeDraft.material, writeDraft.colorHex);
 }
@@ -544,13 +606,13 @@ static bool loadWriteDefaults() {
     preferences.end();
   }
   if (json.isEmpty()) {
-    appLog.printf("Write defaults missing: key=%s opened=%u\n", key, opened);
+    Serial.printf("Write defaults missing: key=%s opened=%u\n", key, opened);
     return false;
   }
   JsonDocument d;
   const DeserializationError error = deserializeJson(d,json);
   if (error) {
-    appLog.printf("Write defaults invalid: key=%s error=%s bytes=%u\n",
+    Serial.printf("Write defaults invalid: key=%s error=%s bytes=%u\n",
                   key, error.c_str(), unsigned(json.length()));
     return false;
   }
@@ -574,7 +636,7 @@ static bool loadWriteDefaults() {
   }
   writeDraft.format=writeFormat; writeDraft.openSpoolTier=writeTier;
   writeDraft.qidiModel=boxrfid::QidiModel::Plus4; writeDraft.hasQidiIds=writeFormat==boxrfid::TagFormat::QidiMifareClassic;
-  appLog.printf("Write defaults loaded: key=%s brand='%s' material='%s' color='%s'\n",
+  Serial.printf("Write defaults loaded: key=%s brand='%s' material='%s' color='%s'\n",
                 key, writeDraft.brand, writeDraft.material, writeDraft.colorHex);
   return true;
 }
@@ -637,6 +699,8 @@ static void showScreen(Screen page, uint8_t pickerPage = 0) {
                       lastReadUid, lastRawJson, ssid, ip,
                       WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0,
                       tagDetailsEnabled, rawDetailsEnabled, pickerPage, displayBrightness, displayContrast};
+  view.u1SupportEnabled=integrationConfig.u1Enabled;
+  view.spoolmanSupportEnabled=integrationConfig.spoolmanEnabled;
   view.hotspotActive=hotspotActive;view.canStartHotspot=offerHotspot;
   view.manufacturerIndex = selection().manufacturer;
   view.dimEnabled = dimEnabled;
@@ -672,7 +736,7 @@ static void startHotspot() {
   if (!hotspotActive) {
     WiFi.mode(configuredSsid.isEmpty() ? WIFI_AP : WIFI_AP_STA);
     if (!WiFi.softAP(setupSsid,setupPassword)) {
-      appLog.println("Setup AP failed");
+      Serial.println("Setup AP failed");
       ui::showHotspot(nullptr,nullptr,nullptr);
       hotspotPopupShown=true;
       return;
@@ -750,7 +814,10 @@ static void screenEvent(Screen target, uint8_t index) {
       }
       return;
     case Screen::U1:
+      if(!integrationConfig.u1Enabled)return;
+      [[fallthrough]];
     case Screen::Spoolman:
+      if(target==Screen::Spoolman && !integrationConfig.spoolmanEnabled)return;
       if(!integrationUi) integrationUi=new(std::nothrow) IntegrationUi;
       if(target==Screen::U1 && integrationUi){integrationUi->spoolIdLookupPending=false;integrationUi->spoolmanIdLookupFlow=false;integrationUi->spoolmanBrowseFlow=false;integrationUi->spoolmanAssignmentFlow=false;integrationUi->spoolmanAssignToU1=false;integrationUi->u1AssigningTag=false;if(!integrationBusy.load())startIntegrationDisplay("state");}
       if(target==Screen::Spoolman && integrationUi){integrationUi->spoolIdLookupPending=false;integrationUi->spoolmanIdLookupFlow=false;integrationUi->spoolmanBrowseFlow=true;integrationUi->spoolmanAssignmentFlow=false;integrationUi->spoolmanAssignToU1=false;integrationUi->u1AssigningTag=false;integrationUi->browseKind=0;integrationUi->browsePage=0;integrationUi->browseCount=0;integrationUi->browseHasNext=false;integrationUi->browseVendor[0]=integrationUi->browseMaterial[0]=0;integrationUi->selected=0;strlcpy(integrationUi->status,tr(Key::IntegrationWorking),sizeof(integrationUi->status));if(!integrationBusy.load())startIntegrationDisplay("vendors");}
@@ -775,6 +842,7 @@ static void screenEvent(Screen target, uint8_t index) {
         else {u1SelectingReadTag=false;integrationUi->u1AssigningTag=false;showScreen(Screen::U1HeadActions);}}
       return;
     case Screen::TagToU1:
+      if(!integrationConfig.u1Enabled)return;
       if(tagPopupVisible && lastTagRevision){tagPopupVisible=false;ui::closeResult();
         if(!integrationUi)integrationUi=new(std::nothrow) IntegrationUi;
         if(integrationUi){u1SelectingReadTag=true;u1SelectionTagRevision=lastTagRevision;if(!integrationBusy.load())startIntegrationDisplay("state");showScreen(Screen::U1);}}
@@ -784,9 +852,11 @@ static void screenEvent(Screen target, uint8_t index) {
       if(integrationUi && integrationUi->spoolmanAssignmentFlow){integrationUi->spoolmanAssignmentFlow=false;integrationUi->u1AssigningTag=false;integrationUi->status[0]=0;showScreen(Screen::SpoolmanDetail);return;}
       showScreen(Screen::U1HeadActions);return;
     case Screen::U1BrowseId:
+      if(!integrationConfig.u1Enabled && currentScreen!=Screen::U1TagAssign && currentScreen!=Screen::Spoolman)return;
       if(integrationUi){integrationUi->u1AssigningTag=currentScreen==Screen::U1TagAssign;integrationUi->spoolmanIdLookupFlow=currentScreen==Screen::Spoolman;integrationUi->spoolmanBrowseFlow=integrationUi->spoolmanIdLookupFlow;integrationUi->spoolIdLookupPending=false;}
       showScreen(Screen::U1LookupId);return;
     case Screen::U1SubmitId: {
+      if(!integrationConfig.u1Enabled && (!integrationUi || !integrationUi->spoolmanIdLookupFlow))return;
       const char* text=ui::editValue();char* end=nullptr;errno=0;long id=strtol(text?text:"",&end,10);
       if(!integrationUi || !text || !*text || !end || *end || errno==ERANGE || id<=0 || id>INT32_MAX){if(integrationUi)strlcpy(integrationUi->status,tr(Key::IntegrationFailed),sizeof(integrationUi->status));return;}
       integrationUi->spoolDetailBack=Screen::U1LookupId;
@@ -1034,9 +1104,9 @@ static void screenEvent(Screen target, uint8_t index) {
         const auto color = lastReadRecord.format == boxrfid::TagFormat::QidiMifareClassic
             ? ui::qidiColorById(lastReadRecord.qidiColorId) : ui::ColorChoice{};
         if (lastReadRecord.format == boxrfid::TagFormat::QidiMifareClassic)
-          ui::result(lastReadRecord, lastReadUid, color.name, color.rgb, tagDetailsEnabled,hasSpoolmanDisplay?spoolmanDisplayRecord:nullptr,spoolmanRemainingWeight);
+          ui::result(lastReadRecord, lastReadUid, color.name, color.rgb, tagDetailsEnabled,hasSpoolmanDisplay?spoolmanDisplayRecord:nullptr,spoolmanRemainingWeight,integrationConfig.u1Enabled);
         else { uint32_t rgb = strtoul(lastReadRecord.colorHex + 1, nullptr, 16); if (strlen(lastReadRecord.colorHex)==9) rgb >>= 8;
-          ui::result(lastReadRecord, lastReadUid, nullptr, rgb, tagDetailsEnabled,hasSpoolmanDisplay?spoolmanDisplayRecord:nullptr,spoolmanRemainingWeight); }
+          ui::result(lastReadRecord, lastReadUid, nullptr, rgb, tagDetailsEnabled,hasSpoolmanDisplay?spoolmanDisplayRecord:nullptr,spoolmanRemainingWeight,integrationConfig.u1Enabled); }
       }
       return;
     case Screen::Read:
@@ -1070,6 +1140,10 @@ static void screenEvent(Screen target, uint8_t index) {
       showScreen(Screen::Write);
       prepareWriteDraft();
       showScreen(Screen::Write);
+      return;
+    case Screen::Write:
+      // Return to the group from which the picker, editor or review was opened.
+      showScreen(Screen::Write, writePageIndex);
       return;
     case Screen::WritePage:
       writePageIndex = index;
@@ -1222,6 +1296,7 @@ static void screenEvent(Screen target, uint8_t index) {
       return;
   }
   if(target==Screen::IntegrationRefreshU1 || target==Screen::IntegrationAssignHead || target==Screen::IntegrationSendTag) {
+    if(!integrationConfig.u1Enabled)return;
     const char* action=target==Screen::IntegrationRefreshU1?"state":target==Screen::IntegrationAssignHead?"assign":"sendTag";
     if(integrationUi && target==Screen::IntegrationAssignHead && integrationUi->selected<=0){strlcpy(integrationUi->status,tr(Key::IntegrationNoSelection),sizeof(integrationUi->status));showScreen(Screen::U1);return;}
     if(integrationUi){strlcpy(integrationUi->status,tr(Key::IntegrationWorking),sizeof(integrationUi->status));if(!startIntegrationDisplay(action,index))strlcpy(integrationUi->status,tr(Key::IntegrationFailed),sizeof(integrationUi->status));}
@@ -1366,12 +1441,12 @@ static void runWrite() {
     // including values carried over from a copied tag.
     saveWriteDefaults();
     ui::showWriteSuccess();
-    appLog.printf("Tag write verified: format=%u uidLength=%u bytes=%u pages=%u\n",static_cast<unsigned>(writeFormat),uidLength,static_cast<unsigned>(result.payloadBytes),static_cast<unsigned>(result.pagesWritten));
+    Serial.printf("Tag write verified: format=%u uidLength=%u bytes=%u pages=%u\n",static_cast<unsigned>(writeFormat),uidLength,static_cast<unsigned>(result.payloadBytes),static_cast<unsigned>(result.pagesWritten));
   } else {
     char detail[96];
     snprintf(detail, sizeof(detail), tr(Key::WriteError), static_cast<unsigned>(result.error));
     ui::status(detail, true);
-    appLog.printf("Tag write failed: error=%u format=%u uidLength=%u\n",static_cast<unsigned>(result.error),static_cast<unsigned>(writeFormat),uidLength);
+    Serial.printf("Tag write failed: error=%u format=%u uidLength=%u\n",static_cast<unsigned>(result.error),static_cast<unsigned>(writeFormat),uidLength);
   }
 }
 static const char* qidiColor(uint8_t id) {
@@ -1452,7 +1527,7 @@ static void presentTagInformation() {
   } else integrationRgb(lastReadRecord.colorHex,rgb);
   ui::result(lastReadRecord,lastReadUid,name,rgb,tagDetailsEnabled,
              hasSpoolmanDisplay?spoolmanDisplayRecord:nullptr,
-             hasSpoolmanDisplay?spoolmanRemainingWeight:-1);
+             hasSpoolmanDisplay?spoolmanRemainingWeight:-1,integrationConfig.u1Enabled);
 }
 
 static void showTagPopup(const boxrfid::TagRecord& record, const char* uid) {
@@ -1480,7 +1555,7 @@ static void showTagPopup(const boxrfid::TagRecord& record, const char* uid) {
   }
   // Main-screen Tag lesen shows the decoded tag directly. UID lookups are
   // reserved for U1 and Spoolman assignment flows, which wait for a tag.
-  if(!tagLookupForU1 || integrationConfig.spoolmanUrl.isEmpty()){presentTagInformation();return;}
+  if(!tagLookupForU1 || !integrationConfig.spoolmanEnabled || integrationConfig.spoolmanUrl.isEmpty()){presentTagInformation();return;}
   tagLookupPhase=TagLookupPhase::Queued;
   ui::showSpoolmanSearching();
 }
@@ -1516,7 +1591,7 @@ static bool scanAndDisplayTag(uint32_t timeoutMs) {
   tagAbsentSince = 0;
   if (decoded) { lastInteractionAt=millis(); displayDimmed=false; ledcWrite(BACKLIGHT_CHANNEL,displayBrightness*255/100); showTagPopup(record, uidText); }
   else if (currentScreen == Screen::Read) ui::status(tr(Key::ScanProblem), true);
-  appLog.printf("NFC scan: uid=%s format=%u decoded=%s\n", uidText,
+  Serial.printf("NFC scan: uid=%s format=%u decoded=%s\n", uidText,
                 static_cast<unsigned>(record.format), decoded ? "yes" : "no");
   return true;
 }
@@ -1537,7 +1612,7 @@ static void serviceTagLookup() {
           } else {
             showScreen(Screen::SpoolmanLinkConfirm);
           }
-          appLog.printf("Spoolman UID already assigned: spool=%d target=%d\n",owner.id,integrationUi->selected);delete finished;return;
+          Serial.printf("Spoolman UID already assigned: spool=%d target=%d\n",owner.id,integrationUi->selected);delete finished;return;
         } else {
         spoolmanDisplayRecord=new(std::nothrow) boxrfid::TagRecord(lastReadRecord);
         if(!spoolmanDisplayRecord) finished->result=integration::Transport;
@@ -1556,18 +1631,18 @@ static void serviceTagLookup() {
         if(integrationUi && integrationUi->spoolmanAssignmentFlow && finished->result==integration::UidNotFound) {
           integrationUi->spoolmanUidOwnerFound=false;integrationUi->spoolmanUidOwnerIsTarget=false;integrationUi->spoolmanOwnerLabel[0]=0;integrationUi->status[0]=0;
           tagLookupForU1=false;tagLookupPhase=TagLookupPhase::Idle;showScreen(Screen::SpoolmanLinkConfirm);
-          appLog.printf("Spoolman UID lookup for selected-spool link: result=%d\n",finished->result);delete finished;return;
+          Serial.printf("Spoolman UID lookup for selected-spool link: result=%d\n",finished->result);delete finished;return;
         }
         if(integrationUi && integrationUi->spoolmanAssignmentFlow) {
           integrationUi->spoolmanAssignmentFlow=false;strlcpy(integrationUi->status,tr(Key::SpoolmanLookupError),sizeof(integrationUi->status));
           tagLookupForU1=false;tagLookupPhase=TagLookupPhase::Idle;showScreen(Screen::SpoolmanDetail);
-          appLog.printf("Spoolman UID lookup for selected-spool link: result=%d\n",finished->result);delete finished;return;
+          Serial.printf("Spoolman UID lookup for selected-spool link: result=%d\n",finished->result);delete finished;return;
         }
         tagLookupPhase=TagLookupPhase::Notice;tagLookupNoticeAt=millis();
         if(finished->result==integration::UidNotFound){tagNotFoundForU1=tagLookupForU1;ui::showSpoolmanNotFound();}
         else ui::showSpoolmanLookupError(finished->result==integration::UidAmbiguous);
       }
-      appLog.printf("Spoolman UID lookup: result=%d\n",finished->result);
+      Serial.printf("Spoolman UID lookup: result=%d\n",finished->result);
     }
     delete finished;
   }
@@ -1638,7 +1713,7 @@ static void finishQidiJob() {
     if (saved) strlcpy(qidiVerifiedAddress,qidiJobAddress,sizeof(qidiVerifiedAddress));
     else qidiJobError=500;
   }
-  appLog.printf("QIDI HTTP %d, bytes=%u, error=%d\n",qidiJobHttpCode,unsigned(qidiJobLength),qidiJobError);
+  Serial.printf("QIDI HTTP %d, bytes=%u, error=%d\n",qidiJobHttpCode,unsigned(qidiJobLength),qidiJobError);
   free(qidiJobBuffer);
   qidiJobBuffer=nullptr;
   qidiJobLength=0;
@@ -1692,6 +1767,7 @@ static const char* const OS_MANUFACTURERS[] = {"Generic","Snapmaker","SUNLU","eS
 static const char* const OS_MATERIALS[] = {"PLA","PETG","ABS","ASA","TPU","PA","PA12","PC","PEEK","PVA","HIPS","PCTG","PLA-CF","PETG-CF","PA-CF"};
 static const char* const OS_VARIANTS[] = {"Basic","Matte","SnapSpeed","Silk","Support","HF","95A","95A HF"};
 static const char* catalogKey(const char* kind) { return !strcmp(kind,"manufacturers")?"osBrands":!strcmp(kind,"materials")?"osMats":!strcmp(kind,"variants")?"osVars":!strcmp(kind,"colors")?"osColors":nullptr; }
+static const char* catalogPath(const char* kind) { const char* key=catalogKey(kind);static char path[24];if(!key)return nullptr;snprintf(path,sizeof(path),"/%s.json",key);return path; }
 static bool makeDefaultCatalog(const char* kind, JsonDocument& doc) {
   JsonArray items=doc["items"].to<JsonArray>();
   const char* const* names=nullptr; size_t count=0;
@@ -1703,15 +1779,48 @@ static bool makeDefaultCatalog(const char* kind, JsonDocument& doc) {
   for(size_t i=0;i<count;i++){
     JsonObject item=items.add<JsonObject>();
     if(!strcmp(kind,"colors")){auto c=ui::colorChoice(boxrfid::TagFormat::OpenSpoolNtag,i);char hex[8];snprintf(hex,sizeof(hex),"#%06lX",static_cast<unsigned long>(c.rgb));item["name"]=c.name;item["hex"]=hex;}
-    else {item["name"]=names[i];if(strcmp(kind,"variants"))item["id"]=!strcmp(kind,"manufacturers")?i:i+1;}
+    else {item["name"]=names[i];item["id"]=i;}
   }
   return true;
 }
 static bool loadCatalog(const char* kind, JsonDocument& doc) {
   const char* key=catalogKey(kind);if(!key)return false;
+  const char* path=catalogPath(kind);char backup[32];snprintf(backup,sizeof(backup),"/%s.bak",key);
+  if(!SPIFFS.exists(path)&&SPIFFS.exists(backup))SPIFFS.rename(backup,path);
+  File file=SPIFFS.open(path,FILE_READ);
+  if(file){const bool valid=deserializeJson(doc,file)==DeserializationError::Ok&&doc["items"].is<JsonArray>();file.close();if(valid)return true;doc.clear();}
   preferences.begin("boxrfid",true);String saved=preferences.getString(key,"");preferences.end();
   if(saved.length()&&deserializeJson(doc,saved)==DeserializationError::Ok&&doc["items"].is<JsonArray>())return true;
   doc.clear();return makeDefaultCatalog(kind,doc);
+}
+static bool saveCatalog(const char* kind,const JsonDocument& doc) {
+  const char* key=catalogKey(kind);const char* path=catalogPath(kind);if(!key||!path)return false;
+  String saved;serializeJson(doc,saved);
+  char temporary[32],backup[32];snprintf(temporary,sizeof(temporary),"/%s.tmp",key);snprintf(backup,sizeof(backup),"/%s.bak",key);
+  File file=SPIFFS.open(temporary,FILE_WRITE);if(!file)return false;
+  const size_t written=file.print(saved);file.flush();file.close();
+  if(written!=saved.length()){SPIFFS.remove(temporary);return false;}
+  if(!SPIFFS.exists(path)&&SPIFFS.exists(backup))SPIFFS.rename(backup,path);
+  bool movedOld=false;
+  if(SPIFFS.exists(path)){
+    if(SPIFFS.exists(backup)&&!SPIFFS.remove(backup)){SPIFFS.remove(temporary);return false;}
+    if(!SPIFFS.rename(path,backup)){SPIFFS.remove(temporary);return false;}
+    movedOld=true;
+  }
+  if(!SPIFFS.rename(temporary,path)){
+    SPIFFS.remove(temporary);if(movedOld)SPIFFS.rename(backup,path);return false;
+  }
+  if(movedOld)SPIFFS.remove(backup);
+  if(preferences.begin("boxrfid",false)){preferences.remove(key);preferences.end();}
+  return true;
+}
+struct CatalogColorOrder { uint16_t hue; uint8_t saturation; uint8_t value; };
+static CatalogColorOrder catalogColorOrder(uint32_t rgb) {
+  const int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
+  const int high=std::max(r,std::max(g,b)),low=std::min(r,std::min(g,b)),delta=high-low;
+  float hue=360.0f;
+  if(delta){if(high==r)hue=60.0f*float(g-b)/delta;else if(high==g)hue=60.0f*(float(b-r)/delta+2.0f);else hue=60.0f*(float(r-g)/delta+4.0f);if(hue<0)hue+=360.0f;}
+  return {static_cast<uint16_t>(hue*100.0f),static_cast<uint8_t>(high?delta*255/high:0),static_cast<uint8_t>(high)};
 }
 static uint8_t copyOptions(const char* kind) {
   JsonDocument doc;
@@ -1725,6 +1834,17 @@ static uint8_t copyOptions(const char* kind) {
     const char* hex = item["hex"] | "#000000";
     uiPickerOptions[count].rgb = strlen(hex) == 7 ? strtoul(hex + 1, nullptr, 16) : 0;
     ++count;
+  }
+  for(uint8_t i=1;i<count;i++){
+    ui::PickerOption current=uiPickerOptions[i];
+    uint8_t j=i;
+    while(j>0){
+      bool move=false;
+      if(!strcmp(kind,"colors")){const auto a=catalogColorOrder(uiPickerOptions[j-1].rgb),b=catalogColorOrder(current.rgb);move=a.hue>b.hue||(a.hue==b.hue&&(a.value<b.value||(a.value==b.value&&a.saturation<b.saturation)));}
+      else move=uiPickerOptions[j-1].id>current.id;
+      if(!move)break;uiPickerOptions[j]=uiPickerOptions[j-1];--j;
+    }
+    uiPickerOptions[j]=current;
   }
   return count;
 }
@@ -1767,9 +1887,23 @@ static void populateWriteView(ui::View& view, Screen page) {
     view.openColors = uiPickerOptions;
   }
   if (writeFormat == boxrfid::TagFormat::OpenSpoolNtag) {
-    const char* hex = writeEditField >= ui::Field::Extra1
+    const char* hex = page == Screen::ChooseColor && writeEditField >= ui::Field::Extra1
       ? writeDraft.additionalColorHex[static_cast<uint8_t>(writeEditField)-static_cast<uint8_t>(ui::Field::Extra1)]
       : writeDraft.colorHex;
+    if (page == Screen::ChooseColor) {
+      // Only highlight a real color match, including when a custom HEX or
+      // additional color is being edited. Reuse the already loaded catalog.
+      view.colorIndex = UINT8_MAX;
+      const char* digits = *hex == '#' ? hex + 1 : hex;
+      if (*digits) {
+        uint32_t rgb = strtoul(digits, nullptr, 16);
+        if (strlen(digits) == 8) rgb >>= 8;
+        for (uint8_t i = 0; i < view.openColorCount; ++i) {
+          if (view.openColors[i].rgb == rgb) { view.colorIndex = i; break; }
+        }
+      }
+      return;
+    }
     strlcpy(writeColorCaption, hex, sizeof(writeColorCaption));
     if (*hex) {
       JsonDocument doc;
@@ -1785,18 +1919,6 @@ static void populateWriteView(ui::View& view, Screen page) {
       }
     }
     view.colorCaption = writeColorCaption;
-    if (page == Screen::ChooseColor && *hex) {
-      const char* normalized = hex[0] == '#' ? hex + 1 : hex;
-      JsonDocument doc;
-      if (loadCatalog("colors", doc)) {
-        uint8_t i=0;
-        for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
-          const char* candidate = item["hex"] | "";
-          if (candidate[0] == '#' && !strcasecmp(candidate + 1, normalized)) { selection().color=i; break; }
-          ++i;
-        }
-      }
-    }
   } else {
     const auto c = ui::colorChoice(writeFormat, selection().color);
     strlcpy(writeColorCaption, c.name, sizeof(writeColorCaption));
@@ -1812,19 +1934,21 @@ static void updateCatalog() {
   const char* format=req["format"]|"";const char* kind=req["kind"]|"";const char* action=req["action"]|"";
   if(strcmp(format,"openspool")){server.send(400,"application/json","{\"error\":\"Unsupported catalog\"}");return;}
   const char* key=catalogKey(kind);JsonDocument doc;if(!key||!loadCatalog(kind,doc)){server.send(400,"application/json","{\"error\":\"Unknown catalog\"}");return;}
-  if(!strcmp(action,"reset")){preferences.begin("boxrfid",false);preferences.remove(key);preferences.end();return server.send(200,"application/json","{\"ok\":true}");}
+  if(!strcmp(action,"reset")){const char* path=catalogPath(kind);char backup[32];snprintf(backup,sizeof(backup),"/%s.bak",key);bool ok=true;if(SPIFFS.exists(path)&&!SPIFFS.remove(path))ok=false;if(SPIFFS.exists(backup)&&!SPIFFS.remove(backup))ok=false;if(preferences.begin("boxrfid",false)){preferences.remove(key);preferences.end();}if(!ok)return server.send(507,"application/json","{\"error\":\"Storage failed\"}");return server.send(200,"application/json","{\"ok\":true}");}
   JsonArray items=doc["items"].as<JsonArray>();const int index=req["index"]| -1;
   if(!strcmp(action,"delete")){if(index<0||index>=items.size())return server.send(400,"application/json","{\"error\":\"Invalid index\"}");items.remove(index);}
   else if(!strcmp(action,"add")||!strcmp(action,"edit")){
     const char* name=req["name"]|"";if(!*name||strlen(name)>47)return server.send(400,"application/json","{\"error\":\"Invalid name\"}");
     if(!strcmp(action,"edit")&&(index<0||index>=items.size()))return server.send(400,"application/json","{\"error\":\"Invalid index\"}");
     for(size_t i=0;i<items.size();i++)if(i!=static_cast<size_t>(index)&&!strcasecmp(items[i]["name"]|"",name))return server.send(409,"application/json","{\"error\":\"Duplicate name\"}");
+    const bool hasId=strcmp(kind,"colors")!=0;
+    if(hasId&&!req["id"].is<uint16_t>())return server.send(400,"application/json","{\"error\":\"Invalid ID\"}");
+    if(hasId){const uint16_t id=req["id"].as<uint16_t>();for(size_t i=0;i<items.size();i++)if(i!=static_cast<size_t>(index)&&items[i]["id"].is<uint16_t>()&&items[i]["id"].as<uint16_t>()==id)return server.send(409,"application/json","{\"error\":\"Duplicate ID\"}");}
     JsonObject item;if(!strcmp(action,"add"))item=items.add<JsonObject>();else item=items[index].as<JsonObject>();
-    item["name"]=name;if(req["id"].is<uint16_t>())item["id"]=req["id"].as<uint16_t>();
+    item["name"]=name;if(hasId)item["id"]=req["id"].as<uint16_t>();
     if(!strcmp(kind,"colors")){const char* hex=req["hex"]|"";if(strlen(hex)!=7||hex[0]!='#')return server.send(400,"application/json","{\"error\":\"Invalid color\"}");item["hex"]=hex;}
   } else return server.send(400,"application/json","{\"error\":\"Unknown action\"}");
-  String saved;serializeJson(doc,saved);preferences.begin("boxrfid",false);size_t written=preferences.putString(key,saved);preferences.end();
-  if(written!=saved.length())return server.send(507,"application/json","{\"error\":\"Storage failed\"}");
+  if(!saveCatalog(kind,doc))return server.send(507,"application/json","{\"error\":\"Storage failed\"}");
   server.send(200,"application/json","{\"ok\":true}");
 }
 
@@ -1864,23 +1988,61 @@ static void routes() {
                   reinterpret_cast<PGM_P>(BOXRFID_WEB_DASHBOARD_GZIP),
                   sizeof(BOXRFID_WEB_DASHBOARD_GZIP));
   });
-  server.on("/wifi",HTTP_GET,[]{server.send_P(200,"text/html; charset=utf-8",WIFI_PAGE);});
+  server.on("/wifi",HTTP_GET,[]{
+    server.sendHeader("Location","/#system");
+    server.send(302,"text/plain","");
+  });
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Location","/#settings");server.send(302,"text/plain","");});
-  server.on("/api/wifi/scan",HTTP_GET,[]{String wanted=server.arg("ssid");if(wifiRoamScanPending){uint32_t t=millis();while(WiFi.scanComplete()==WIFI_SCAN_RUNNING&&millis()-t<15000)delay(50);wifiRoamScanPending=false;}int n=WiFi.scanComplete();if(n<0)n=WiFi.scanNetworks(false,true);JsonDocument d;JsonArray a=d.to<JsonArray>();for(int i=0;i<n;i++){String name=WiFi.SSID(i);if(name.isEmpty()||(!wanted.isEmpty()&&name!=wanted))continue;bool duplicate=false;for(JsonObjectConst x:a)if(String(x["ssid"]|"")==name){duplicate=true;break;}if(!duplicate){JsonObject x=a.add<JsonObject>();x["ssid"]=name;x["bssid"]=WiFi.BSSIDstr(i);x["rssi"]=WiFi.RSSI(i);}}String body;serializeJson(a,body);WiFi.scanDelete();server.send(200,"application/json",body);});
+  server.on("/api/wifi/scan",HTTP_GET,[]{
+    const String wanted = server.arg("ssid");
+    if (wifiRoamScanPending) {
+      const uint32_t started = millis();
+      while (WiFi.scanComplete() == WIFI_SCAN_RUNNING && millis() - started < 15000) delay(50);
+      if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) { server.send(503); return; }
+      wifiRoamScanPending = false;
+    }
+    int n = WiFi.scanComplete();
+    if (n < 0) n = WiFi.scanNetworks(false, true);
+    if (n < 0) { server.send(503); return; }
+    JsonDocument doc;
+    JsonArray entries = doc.to<JsonArray>();
+    for (int i = 0; i < n; ++i) {
+      const String name = WiFi.SSID(i);
+      if (name.isEmpty() || (!wanted.isEmpty() && name != wanted)) continue;
+      // Group the network picker by SSID. For a specific network list every AP.
+      bool duplicate = false;
+      if (wanted.isEmpty()) {
+        for (JsonObjectConst item : entries) {
+          if (String(item["ssid"] | "") == name) { duplicate = true; break; }
+        }
+      }
+      if (duplicate) continue;
+      JsonObject item = entries.add<JsonObject>();
+      item["ssid"] = name;
+      item["bssid"] = WiFi.BSSIDstr(i);
+      item["rssi"] = WiFi.RSSI(i);
+    }
+    WiFi.scanDelete();
+    String body;
+    serializeJson(entries, body);
+    server.send(200, "application/json", body);
+  });
   server.on("/api/wifi/info",HTTP_GET,[]{JsonDocument d;bool c=WiFi.status()==WL_CONNECTED;d["connected"]=c;d["ssid"]=c?WiFi.SSID():configuredSsid;d["bssid"]=configuredBssid;d["currentBssid"]=c?WiFi.BSSIDstr():"";d["rssi"]=c?WiFi.RSSI():0;String b;serializeJson(d,b);server.send(200,"application/json",b);});
   server.on("/api/wifi/join",HTTP_POST,[]{String ssid=server.arg("ssid"),pw=server.arg("password");ssid.trim();if(ssid.isEmpty()){server.send(400,"text/plain","SSID fehlt");return;}configuredSsid=ssid;configuredBssid="";preferences.begin("boxrfid",false);preferences.putString("ssid",ssid);preferences.putString("password",pw);preferences.putString("bssid","");preferences.end();WiFi.mode(WIFI_STA);WiFi.disconnect(false,false);WiFi.begin(ssid.c_str(),pw.c_str());wifiAttemptAt=millis();server.send(200,"text/plain; charset=utf-8","WLAN gespeichert. Verbindung wird hergestellt.");});
   server.on("/api/wifi/bssid",HTTP_POST,[]{String b=server.arg("bssid");uint8_t raw[6];if(!b.isEmpty()&&sscanf(b.c_str(),"%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",&raw[0],&raw[1],&raw[2],&raw[3],&raw[4],&raw[5])!=6){server.send(400,"text/plain","Ungültige BSSID");return;}configuredBssid=b;preferences.begin("boxrfid",false);preferences.putString("bssid",b);String pw=preferences.getString("password","");preferences.end();if(WiFi.status()==WL_CONNECTED)wifiNextRoamScan=millis()+2000;server.send(200,"text/plain; charset=utf-8","Zugangspunkt gespeichert. Verbindung wird aktualisiert.");});
-  server.on("/api/status",HTTP_GET,[]{String json="{\"wifi\":\""+String(WiFi.status()==WL_CONNECTED?"connected":hotspotActive?"setup":"connecting")+"\",\"ip\":\""+(hotspotActive?WiFi.softAPIP():WiFi.localIP()).toString()+"\",\"pn532\":"+(nfcReady?"true":"false")+"}";server.send(200,"application/json",json);});
+  server.on("/api/status",HTTP_GET,[]{JsonDocument d;d["wifi"]=WiFi.status()==WL_CONNECTED?"connected":hotspotActive?"setup":"connecting";d["ip"]=(hotspotActive?WiFi.softAPIP():WiFi.localIP()).toString();d["pn532"]=nfcReady;d["version"]=BOXRFID_VERSION;d["build"]=BOXRFID_BUILD_NUMBER;String json;serializeJson(d,json);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",json);});
   server.on("/api/integration/settings",HTTP_GET,[]{
     JsonDocument d; d["spoolmanUrl"]=integrationConfig.spoolmanUrl;
     d["u1Host"]=integrationConfig.u1Host; d["u1Port"]=integrationConfig.u1Port;
+    d["u1Enabled"]=integrationConfig.u1Enabled; d["spoolmanEnabled"]=integrationConfig.spoolmanEnabled;
     String body; serializeJson(d,body); server.send(200,"application/json",body);
   });
   server.on("/api/integration/settings",HTTP_POST,[]{
-    if(integrationBusy.load()) {server.send(409,"text/plain","Busy");return;}
+    if(integrationBusy.load() || tagLookupBusy.load() || tagLookupPhase!=TagLookupPhase::Idle) {server.send(409,"text/plain","Busy");return;}
     JsonDocument d; if(deserializeJson(d,server.arg("plain"))) {server.send(400,"text/plain","Invalid JSON");return;}
     String url=d["spoolmanUrl"]|"", host=d["u1Host"]|""; url.trim(); host.trim();
     int port=d["u1Port"]|7125;
+    bool u1Enabled=d["u1Enabled"]|true, spoolmanEnabled=d["spoolmanEnabled"]|true;
     if(url.length()>150 || host.length()>63 || port<1 || port>65535 ||
        (url.length() && (!url.startsWith("http://") || url.indexOf('@')>=0 || url.indexOf(' ')>=0 || url.indexOf('#')>=0)) ||
        host.indexOf('/')>=0 || host.indexOf('@')>=0 || host.indexOf(' ')>=0 || host.indexOf('#')>=0) {
@@ -1897,6 +2059,8 @@ static void routes() {
     }
     if(old)SPIFFS.remove("/integration.bak");
     integrationConfig.spoolmanUrl=url; integrationConfig.u1Host=host; integrationConfig.u1Port=port;
+    integrationConfig.u1Enabled=u1Enabled; integrationConfig.spoolmanEnabled=spoolmanEnabled;
+    integrationUiRefreshPending=true;
     server.send(200,"application/json","{\"ok\":true}");
   });
   server.on("/api/integration/job",HTTP_POST,[]{
@@ -1904,6 +2068,7 @@ static void routes() {
     JsonDocument d; if(deserializeJson(d,server.arg("plain"))) {server.send(400,"text/plain","Invalid JSON");return;}
     const char* action=d["action"]|"";
     if(strcmp(action,"health") && strcmp(action,"spools") && strcmp(action,"state") && strcmp(action,"assign") && strcmp(action,"sendTag") && strcmp(action,"useSpool") && strcmp(action,"vendors") && strcmp(action,"materials") && strcmp(action,"colors") && strcmp(action,"lookup")) {server.send(400,"text/plain","Invalid action");return;}
+    if((!integrationConfig.u1Enabled && (!strcmp(action,"state") || !strcmp(action,"assign") || !strcmp(action,"sendTag"))) || (!integrationConfig.spoolmanEnabled && (!strcmp(action,"health") || !strcmp(action,"spools") || !strcmp(action,"useSpool") || !strcmp(action,"assign") || !strcmp(action,"vendors") || !strcmp(action,"materials") || !strcmp(action,"colors") || !strcmp(action,"lookup")))) {server.send(403,"text/plain","Integration disabled");return;}
     if(!strcmp(action,"sendTag") && (!lastTagRevision || (d["tagRevision"]|0U)!=lastTagRevision)) {server.send(409,"text/plain","Tag changed");return;}
     delete integrationJob; integrationJob=new(std::nothrow) IntegrationJob;
     if(!integrationJob){server.send(503,"text/plain","Insufficient memory");return;}
@@ -1932,6 +2097,7 @@ static void routes() {
     String body;serializeJson(d,body);server.send(200,"application/json",body);
   });
   server.on("/api/integration/tag",HTTP_GET,[]{
+    if(!integrationConfig.u1Enabled){server.send(403,"text/plain","U1 disabled");return;}
     if(tagLookupPhase!=TagLookupPhase::Idle){server.send(409,"text/plain","Busy");return;}
     JsonDocument d; d["revision"]=lastTagRevision;d["uid"]=lastReadUid;
     const auto& tag=hasSpoolmanDisplay?*spoolmanDisplayRecord:lastReadRecord;
@@ -1944,16 +2110,26 @@ static void routes() {
   });
   server.on("/api/log", HTTP_GET, [] {
     JsonDocument doc;
-    doc["enabled"] = appLog.enabled;
-    doc["text"] = appLog.data;
+    std::unique_ptr<char[]> snapshot(new(std::nothrow) char[WebLog::capacity + 1]);
+    if (!snapshot) { server.send(503); return; }
+    appLog.snapshot(snapshot.get());
+    doc["enabled"] = appLog.enabled.load();
+    doc["text"] = static_cast<const char*>(snapshot.get());
     String response; serializeJson(doc, response);
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", response);
   });
   server.on("/api/log", HTTP_POST, [] {
     if (server.arg("action") == "clear") appLog.clear();
-    else if (server.arg("action") == "enable") {appLog.enabled = true;appLog.printf("Reset reason=%d; heap=%u, largest=%u\n",int(esp_reset_reason()),unsigned(ESP.getFreeHeap()),unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));}
-    else if (server.arg("action") == "disable") appLog.enabled = false;
+    else if (server.arg("action") == "enable") {
+      if (!appLog.start()) { server.send(503); return; }
+      Serial.printf("Reset reason=%d; heap=%u, largest=%u\n",int(esp_reset_reason()),
+                    unsigned(ESP.getFreeHeap()),unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    }
+    else if (server.arg("action") == "disable") {
+      appLog.enabled = false;
+      ets_install_putc2(nullptr);
+    }
     else { server.send(400, "text/plain", "Invalid action"); return; }
     server.send(200, "application/json", "{\"ok\":true}");
   });
@@ -2191,34 +2367,34 @@ static void routes() {
   server.begin(); webStarted=true;
 }
 void setup() {
-  Serial.begin(115200); delay(300); appLog.println("BoxRFID Touch LVGL boot");
+  Serial.begin(115200); delay(300); Serial.println("BoxRFID Touch LVGL boot");
   tft.begin(); tft.setRotation(1); tft.fillScreen(TFT_BLACK);
   ledcSetup(BACKLIGHT_CHANNEL, 5000, 8); ledcAttachPin(BACKLIGHT_PIN, BACKLIGHT_CHANNEL); ledcWrite(BACKLIGHT_CHANNEL, 255);
   Wire.begin(PN532_SDA, PN532_SCL);
   nfc.begin();
   nfcReady = nfc.getFirmwareVersion() != 0;
   if(nfcReady) nfc.SAMConfig();
-  appLog.printf("PN532 detected: %s\n", nfcReady ? "yes" : "no");
+  Serial.printf("PN532 detected: %s\n", nfcReady ? "yes" : "no");
   pinMode(TOUCH_CS, OUTPUT); digitalWrite(TOUCH_CS, HIGH);
   const bool qidiCfgLoaded=boxrfid::qidiCfgBegin();
   if (!SPIFFS.exists("/integration.json") && SPIFFS.exists("/integration.bak")) SPIFFS.rename("/integration.bak","/integration.json");
   { File f=SPIFFS.open("/integration.json",FILE_READ); JsonDocument d;
-    if(f && !deserializeJson(d,f)){integrationConfig.spoolmanUrl=d["spoolmanUrl"]|"";integrationConfig.u1Host=d["u1Host"]|"";integrationConfig.u1Port=d["u1Port"]|7125;} if(f)f.close(); }
+    if(f && !deserializeJson(d,f)){integrationConfig.spoolmanUrl=d["spoolmanUrl"]|"";integrationConfig.u1Host=d["u1Host"]|"";integrationConfig.u1Port=d["u1Port"]|7125;integrationConfig.u1Enabled=d["u1Enabled"]|true;integrationConfig.spoolmanEnabled=d["spoolmanEnabled"]|true;} if(f)f.close(); }
   restoreTouchAfterSd();
   touch.begin(touchscreenSPI);
   touch.setRotation(1);
   boxrfid::qidiCfgSetTouchBusCallbacks(pauseTouchForSd,restoreTouchAfterSd);
-  appLog.printf("QIDI CFG storage: %s; custom catalog %s\n",boxrfid::qidiCfgStorageName(),qidiCfgLoaded?"loaded":"factory defaults");
+  Serial.printf("QIDI CFG storage: %s; custom catalog %s\n",boxrfid::qidiCfgStorageName(),qidiCfgLoaded?"loaded":"factory defaults");
   lv_init();
   lv_tick_set_cb(lvglTick);
   display=lv_display_create(320,240);
   lv_display_set_flush_cb(display,drawBuffer);
   pixels = static_cast<uint16_t*>(heap_caps_malloc(320 * 24 * sizeof(uint16_t), MALLOC_CAP_8BIT));
-  if (!pixels) { appLog.println("Cannot allocate LVGL draw buffer; stopping."); while (true) delay(1000); }
+  if (!pixels) { Serial.println("Cannot allocate LVGL draw buffer; stopping."); while (true) delay(1000); }
   lv_display_set_buffers(display,pixels,nullptr,320 * 24 * sizeof(uint16_t),LV_DISPLAY_RENDER_MODE_PARTIAL);
   pointer=lv_indev_create();
   lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(pointer,touchRead);
-  appLog.println("LVGL ready; connecting to saved WiFi");
+  Serial.println("LVGL ready; connecting to saved WiFi");
   preferences.begin("boxrfid",true);
   autoReadEnabled=preferences.getBool("autoRead",true);
   tagDetailsEnabled=preferences.getBool("tagDetails",true);
@@ -2237,7 +2413,7 @@ void setup() {
   preferences.end();
   showScreen(Screen::Home);
   lv_refr_now(display);
-  appLog.printf("Settings loaded: autoRead=%u tagDetails=%u rawDetails=%u\n", autoReadEnabled, tagDetailsEnabled, rawDetailsEnabled);
+  Serial.printf("Settings loaded: autoRead=%u tagDetails=%u rawDetails=%u\n", autoReadEnabled, tagDetailsEnabled, rawDetailsEnabled);
   WiFi.persistent(false);
   WiFi.mode(configuredSsid.isEmpty() ? WIFI_AP : WIFI_STA);
   WiFi.setSleep(false);
@@ -2256,7 +2432,7 @@ void loop() {
       integrationJob->displayRequest && !integrationJob->applied && strcmp(integrationJob->action,"useSpool")) {
     auto& j=*integrationJob;j.applied=true;
     const bool spoolIdNotFound=!strcmp(j.action,"lookup") && j.code==404 && integrationUi->spoolIdLookupPending;
-    appLog.printf("Integration %s result=%d stack-watermark=%u heap=%u largest=%u\n",j.action,j.code,unsigned(j.stackRemaining),unsigned(j.freeHeap),unsigned(j.maxHeapBlock));
+    Serial.printf("Integration %s result=%d stack-watermark=%u heap=%u largest=%u\n",j.action,j.code,unsigned(j.stackRemaining),unsigned(j.freeHeap),unsigned(j.maxHeapBlock));
     if(j.code==integration::Ok) {
       integrationUi->confirmation=0;integrationUi->confirmHead=255;
       strlcpy(integrationUi->status,tr(!strcmp(j.action,"sendTag") ? Key::IntegrationSent : Key::IntegrationSuccess),sizeof(integrationUi->status));
@@ -2342,10 +2518,13 @@ void loop() {
   }
   if(!otaInProgress)serviceTagLookup();
   static uint32_t lastLogFlush = 0;
-  if (!otaInProgress && appLog.enabled && appLog.pendingUsed && millis() - lastLogFlush >= 5000) {
+  if (!otaInProgress && appLog.flushDue(millis() - lastLogFlush >= 5000)) {
     lastLogFlush = millis();
-    boxrfid::sdAppendLog(appLog.pending, appLog.pendingUsed);
-    appLog.pendingUsed = 0;
+    std::unique_ptr<char[]> pending(new(std::nothrow) char[WebLog::capacity + 1]);
+    if (pending) {
+      size_t count = appLog.snapshot(pending.get(), true);
+      boxrfid::sdAppendLog(pending.get(), count);
+    }
   }
   if (!otaInProgress && autoHideTagEnabled && tagHideSeconds && tagPopupVisible && millis() - tagPopupOpenedAt >= uint32_t(tagHideSeconds) * 1000 &&
       currentScreen == Screen::Home) {
@@ -2378,6 +2557,7 @@ void loop() {
     finishQidiJob();
   }
   if(webStarted)server.handleClient();
+  if(integrationUiRefreshPending){integrationUiRefreshPending=false;u1WaitingForTag=false;tagPopupVisible=false;ui::closeU1TagWait();ui::closeResult();showScreen(Screen::Home);}
   static const uint32_t dimTimeoutMs[] = {10000,20000,30000,60000,120000,300000,600000,0};
   if(!otaInProgress && dimEnabled && !displayDimmed && dimTimeoutChoice < 8 && dimTimeoutMs[dimTimeoutChoice] && millis()-lastInteractionAt>=dimTimeoutMs[dimTimeoutChoice]) { ledcWrite(BACKLIGHT_CHANNEL,displayBrightness*dimPercent/100*255/100); displayDimmed=true; }
   delay(otaInProgress ? 1 : 5);

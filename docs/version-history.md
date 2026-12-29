@@ -2,9 +2,28 @@
 
 This file is the ongoing release history for the public BoxRFID firmware lines.
 
-## BoxRFID OpenSpool Edition V4.2.1
+## BoxRFID-Touch V5.0.0
 
 - Status: Current release
+- Firmware package: [V5.0.0 package](../firmware/boxrfid-touch/V5.0.0/)
+- Release notes: [V5.0.0 notes](releases/v5.0.0.md)
+- Screenshots: [Complete V5.0.0 gallery](screenshots/v5.0.0/README.md)
+
+Highlights:
+
+- major UI modernization using LVGL 9 with improved touch targets and navigation
+- new Spoolman integration with spool browsing, spool-ID search, details, tag assignment, UID move and tag-link removal
+- improved Snapmaker U1 toolhead browsing and direct spool/tag sending
+- direct OpenSpool Standard support alongside QIDI and Snapmaker U1
+- web interface for integration enablement, server settings, device settings, catalogs and logs
+- direct retrieval of QIDI's `officiall_filas_list.cfg` from a configured printer, plus browser upload
+- firmware upload through the device web interface after the initial USB installation
+- English, German and French touchscreen and web UI
+- installed firmware version shown in the web interface
+
+## BoxRFID OpenSpool Edition V4.2.1
+
+- Status: Previous stable release
 - Firmware: [firmware/boxrfid-openspool/v4.2.1/](../firmware/boxrfid-openspool/v4.2.1/)
 - Source: [source/boxrfid-openspool/v4.2.1/](../source/boxrfid-openspool/v4.2.1/)
 

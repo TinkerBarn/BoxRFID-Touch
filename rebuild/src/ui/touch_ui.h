@@ -110,6 +110,8 @@ struct View {
   const TagRecord* displayRecord;
   float remainingWeight;
   int displaySpoolId;
+  bool u1SupportEnabled;
+  bool spoolmanSupportEnabled;
 };
 
 constexpr uint8_t kItemsPerPage = 6;
@@ -121,7 +123,7 @@ void setWifi(bool connected);
 void status(const char* message, bool error = false);
 void result(const TagRecord& record, const char* uid, const char* colorName,
             uint32_t color, bool detailsEnabled, const TagRecord* displayRecord = nullptr,
-            float remainingWeight = -1);
+            float remainingWeight = -1, bool u1SupportEnabled = true);
 void closeResult();
 void showSpoolmanSearching();
 void closeSpoolmanSearching();

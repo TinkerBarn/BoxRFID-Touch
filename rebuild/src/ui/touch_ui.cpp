@@ -202,17 +202,28 @@ void home(lv_obj_t* root, const View& view) {
     label(scan, view.nfcReady ? "QIDI / OpenSpool" : tr(Key::CheckNfc),
           105, 59, 165, 18, body, 0x104746);
 
-  auto* write = action(root, 8, 130, 304, 48, Screen::ChooseFormat);
-  icon(write, box_pencil, 18, 12);
-  label(write, tr(Key::TagWrite), 57, 0, 210, 48, heading);
-  label(write, LV_SYMBOL_RIGHT, 276, 0, 22, 48, heading, mint);
-
-  auto* printer = action(root, 8, 186, 148, 46, Screen::U1);
-  icon(printer, box_nozzle, 10, 11);
-  label(printer, "Snapmaker U1", 38, 0, 106, 46, body, ink);
-  auto* stock = action(root, 164, 186, 148, 46, Screen::Spoolman);
-  icon(stock, box_database, 16, 11);
-  label(stock, tr(Key::Spoolman), 50, 0, 94, 46, body, ink);
+  const bool showU1=view.u1SupportEnabled, showSpoolman=view.spoolmanSupportEnabled;
+  if(showU1 || showSpoolman) {
+    auto* write = action(root, 8, 130, 304, 48, Screen::ChooseFormat);
+    icon(write, box_pencil, 18, 12);
+    label(write, tr(Key::TagWrite), 57, 0, 210, 48, heading);
+    label(write, LV_SYMBOL_RIGHT, 276, 0, 22, 48, heading, mint);
+  }
+  if(showU1 && showSpoolman) {
+    auto* printer = action(root, 8, 186, 148, 46, Screen::U1);
+    icon(printer, box_nozzle, 10, 11);
+    label(printer, "Snapmaker U1", 38, 0, 106, 46, body, ink);
+    auto* stock = action(root, 164, 186, 148, 46, Screen::Spoolman);
+    icon(stock, box_database, 16, 11);
+    label(stock, tr(Key::Spoolman), 50, 0, 94, 46, body, ink);
+  } else if(showU1 || showSpoolman) {
+    auto* integration=action(root,8,186,304,46,showU1?Screen::U1:Screen::Spoolman);
+    if(showU1){icon(integration,box_nozzle,48,11);label(integration,"Snapmaker U1",78,0,190,46,body,ink);}
+    else {icon(integration,box_database,70,11);label(integration,tr(Key::Spoolman),104,0,170,46,body,ink);}
+  } else {
+    auto* write=action(root,8,130,304,78,Screen::ChooseFormat);
+    icon(write,box_pencil,48,26);label(write,tr(Key::TagWrite),82,0,190,78,heading,ink);
+  }
 }
 
 void readPage(lv_obj_t* root, const View& view) {
@@ -231,68 +242,144 @@ void readPage(lv_obj_t* root, const View& view) {
   }
 }
 
-void selection(lv_obj_t* root, int y, Key key, const char* value, Screen target,
-               const ColorChoice* color = nullptr) {
-  auto* row = action(root, 8, y, 304, 42, target);
-  label(row, tr(key), 12, 0, 76, 42, body, muted);
-  if (color) surface(row, 110, 9, 30, 24, color->rgb, 5);
-  label(row, value, color ? 144 : 89, 0, color ? 125 : 180, 42,
-        heading, ink, LV_TEXT_ALIGN_RIGHT);
-  label(row, LV_SYMBOL_RIGHT, 280, 0, 20, 42, body, mint);
+// Catalog names can be user-defined. A second static line is preferable to
+// reducing the entire screen's font size or starting a marquee on touch.
+void writeText(lv_obj_t* parent, const char* text, int x, int y, int w, int h,
+               const lv_font_t* font = heading, uint32_t color = ink,
+               lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
+  const size_t len = strlen(text);
+  if (font == title && lv_text_get_width(text, len, title, 0) > w) font = heading;
+  if (font == heading && lv_text_get_width(text, len, heading, 0) > w) font = body;
+  const bool wrap = h >= 2 * font->line_height + 2 && lv_text_get_width(text, len, font, 0) > w;
+  const int height = wrap ? 2 * font->line_height + 2 : font->line_height;
+  auto* value = label(parent, text, x, y + (h - height) / 2, w, height, font, color, align, true);
+  lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
 }
 
-void halfSelection(lv_obj_t* root, int x, Key key, const char* value, Screen target) {
-  auto* row = action(root, x, 95, 148, 42, target);
-  label(row, tr(key), 10, 2, 112, 17, body, muted);
-  label(row, value, 10, 19, 112, 21, heading);
-  label(row, LV_SYMBOL_RIGHT, 126, 0, 20, 42, body, mint);
+uint32_t writeRgb(const char* hex) {
+  if (*hex == '#') ++hex;
+  const uint32_t rgba = strtoul(hex, nullptr, 16);
+  return strlen(hex) == 8 ? rgba >> 8 : rgba;
+}
+
+lv_obj_t* writeSwatch(lv_obj_t* parent, int x, int y, int size, uint32_t rgb) {
+  auto* swatch = surface(parent, x, y, size, size, rgb, 7);
+  lv_obj_set_style_border_width(swatch, 1, 0);
+  lv_obj_set_style_border_color(swatch, lv_color_hex(muted), 0);
+  return swatch;
+}
+
+void writeHeader(lv_obj_t* root, const char* name, Screen back, const char* badge) {
+  auto* arrow = action(root, 8, 2, 46, 42, back);
+  label(arrow, LV_SYMBOL_LEFT, 0, 0, 46, 42, heading, mint, LV_TEXT_ALIGN_CENTER);
+  const int w = lv_text_get_width(badge, strlen(badge), body, 0) + 18;
+  writeText(root, name, 64, 2, 242 - w, 42);
+  auto* chip = surface(root, 312 - w, 9, w, 28, 0x10352f, 9);
+  label(chip, badge, 0, 0, w, 28, body, mint, LV_TEXT_ALIGN_CENTER);
+}
+
+void writeArrow(lv_obj_t* root, Screen target, int x, int w, bool forward, int page, int count) {
+  const int next = page + (forward ? 1 : -1);
+  const bool enabled = next >= 0 && next < count;
+  auto* obj = enabled ? action(root, x, 188, w, 44, target, false, next)
+                      : surface(root, x, 188, w, 44, 0x0d1a26);
+  label(obj, forward ? LV_SYMBOL_RIGHT : LV_SYMBOL_LEFT, 0, 0, w, 44, heading,
+        enabled ? mint : line, LV_TEXT_ALIGN_CENTER);
 }
 
 void writePage(lv_obj_t* root, const View& view) {
-  header(root, formatName(view.format,view.tier), Screen::ChooseFormat);
   if (!view.draft) return;
-  const TagRecord& d=*view.draft;
+  const TagRecord& d = *view.draft;
   struct Row {Key key; const char* value; Field field; Screen target;};
-  Row rows[16]; uint8_t n=0;
-  auto add=[&](Key key,const char* value,Field field,Screen target=Screen::EditField){rows[n++]={key,value,field,target};};
-  const bool os=view.format==TagFormat::OpenSpoolNtag;
-  add(Key::Manufacturer,d.brand,Field::Manufacturer,Screen::ChooseManufacturer);
-  add(Key::Material,d.material,Field::Material,Screen::ChooseMaterial);
-  add(Key::Color,view.colorCaption,Field::Color,os?Screen::ColorMethods:Screen::ChooseColor);
-  if(os && view.tier>=OpenSpoolTier::Standard){
-    add(Key::Variant,d.subtype,Field::Variant,Screen::ChooseVariant);
-    if(view.fieldMask&1){add(Key::NozzleMinLabel,d.minTemp,Field::NozzleMin);add(Key::NozzleMaxLabel,d.maxTemp,Field::NozzleMax);}
-    if(view.fieldMask&2){add(Key::BedMinLabel,d.bedMinTemp,Field::BedMin);add(Key::BedMaxLabel,d.bedMaxTemp,Field::BedMax);}
-    if(view.fieldMask&4)add(Key::Alpha,d.alpha,Field::Alpha);
+  Row rows[15];
+  uint8_t n = 0;
+  auto add = [&](Key key, const char* value, Field field, Screen target = Screen::EditField) {
+    rows[n++] = {key, value, field, target};
+  };
+  const bool os = view.format == TagFormat::OpenSpoolNtag;
+  const bool variant = os && view.tier >= OpenSpoolTier::Standard;
+  add(Key::Manufacturer, d.brand, Field::Manufacturer, Screen::ChooseManufacturer);
+  add(Key::Material, d.material, Field::Material, Screen::ChooseMaterial);
+  if (variant) add(Key::Variant, d.subtype, Field::Variant, Screen::ChooseVariant);
+  add(Key::Color, view.colorCaption, Field::Color, os ? Screen::ColorMethods : Screen::ChooseColor);
+  const uint8_t primary = n;
+  if (variant) {
+    if (view.fieldMask & 1) {
+      add(Key::NozzleMinLabel, d.minTemp, Field::NozzleMin);
+      add(Key::NozzleMaxLabel, d.maxTemp, Field::NozzleMax);
+    }
+    if (view.fieldMask & 2) {
+      add(Key::BedMinLabel, d.bedMinTemp, Field::BedMin);
+      add(Key::BedMaxLabel, d.bedMaxTemp, Field::BedMax);
+    }
+    if (view.fieldMask & 4) add(Key::Alpha, d.alpha, Field::Alpha);
   }
-  if(os && view.tier==OpenSpoolTier::Extended){
-    if(view.fieldMask&8)add(Key::Weight,d.weight,Field::Weight);
-    if(view.fieldMask&16)add(Key::Diameter,d.diameter,Field::Diameter);
-    if(view.fieldMask&32)for(int i=0;i<4;i++)add(Key::AdditionalColors,d.additionalColorHex[i],Field(int(Field::Extra1)+i),Screen::ColorMethods);
+  if (os && view.tier == OpenSpoolTier::Extended) {
+    if (view.fieldMask & 8) add(Key::Weight, d.weight, Field::Weight);
+    if (view.fieldMask & 16) add(Key::Diameter, d.diameter, Field::Diameter);
+    if (view.fieldMask & 32)
+      for (int i = 0; i < 4; ++i)
+        add(Key::ExtraColorNumber, d.additionalColorHex[i], Field(int(Field::Extra1) + i), Screen::ColorMethods);
   }
-  uint8_t pages=(n+5)/6, page=view.page<pages?view.page:0;
-  uint8_t count=n-page*6; if(count>6)count=6;
-  bool cols=count>3;
-  for(uint8_t i=0;i<count;i++){
-    auto r=rows[page*6+i];int w=cols?148:304;
-    auto* row=action(root,8+(cols?156*(i%2):0),48+46*(cols?i/2:i),w,42,r.target,false,uint8_t(r.field));
-    char caption[64];
-    if(r.field>=Field::Extra1)snprintf(caption,sizeof(caption),"%s %u",tr(r.key),1+unsigned(r.field)-unsigned(Field::Extra1));
-    else strlcpy(caption,tr(r.key),sizeof(caption));
-    label(row,caption,9,1,w-18,18,body,muted);
-    label(row,r.value&&*r.value?r.value:tr(Key::NoValue),9,18,w-18,24,heading);
-  }
-  int x=8,w=304;
-  if(page){auto* a=action(root,x,188,46,44,Screen::WritePage,false,page-1);label(a,LV_SYMBOL_LEFT,0,0,46,44,heading,mint,LV_TEXT_ALIGN_CENTER);x+=52;w-=52;}
-  if(page+1<pages){auto* a=action(root,266,188,46,44,Screen::WritePage,false,page+1);label(a,LV_SYMBOL_RIGHT,0,0,46,44,heading,mint,LV_TEXT_ALIGN_CENTER);w-=52;}
-  button(root,tr(Key::Preview),x,188,w,Screen::WriteReview,true);
-}
 
-void pageArrow(lv_obj_t* root, int x, const char* symbol, int page, int count) {
-  const bool enabled = page >= 0 && page < count;
-  auto* obj = enabled ? action(root, x, 188, 100, 44, Screen::PickerPage, false, page)
-                      : surface(root, x, 188, 100, 44, 0x0d1a26);
-  label(obj, symbol, 0, 0, 100, 44, heading, enabled ? mint : line, LV_TEXT_ALIGN_CENTER);
+  // Group the spool identity, print properties and extra swatches. Keep both
+  // temperature pairs and all four additional colors together on their page.
+  const uint8_t extras = rows[n - 1].field == Field::Extra4 ? 4 : 0;
+  const uint8_t properties = n - primary - extras;
+  const uint8_t second = properties > 6 ? (extras ? 6 : 4) : properties;
+  const uint8_t pages = n == primary ? 1 : n - primary <= 6 ? 2 : 3;
+  const uint8_t page = view.page < pages ? view.page : 0;
+  const uint8_t start = !page ? 0 : page == 1 ? primary : primary + second;
+  const uint8_t count = !page ? primary : page + 1 == pages ? n - start : second;
+  const char* name = formatName(view.format, view.tier);
+  if (pages == 1) header(root, name, Screen::ChooseFormat);
+  else {
+    char counter[12];
+    snprintf(counter, sizeof(counter), "%u / %u", page + 1, pages);
+    writeHeader(root, name, Screen::ChooseFormat, counter);
+    writeArrow(root, Screen::WritePage, 8, 54, false, page, pages);
+    writeArrow(root, Screen::WritePage, 258, 54, true, page, pages);
+  }
+  int x = 8, y = 48;
+  for (int i = 0; i < count; ++i) {
+    const auto& r = rows[start + i];
+    const bool standardPropertiesPage = page && os && view.tier == OpenSpoolTier::Standard && count == 5;
+    const bool paired = !page ? variant && (i == 1 || i == 2) :
+                        standardPropertiesPage ? i < 4 :
+                        count > 3 && (count % 2 == 0 || i > 0);
+    const int w = paired ? 148 : 304;
+    auto* row = action(root, x, y, w, 42, r.target, false, uint8_t(r.field));
+    const bool extra = r.field >= Field::Extra1;
+    char caption[32];
+    const char* key = tr(r.key);
+    if (extra) {
+      snprintf(caption, sizeof(caption), key, 1 + unsigned(r.field) - unsigned(Field::Extra1));
+      key = caption;
+    }
+    const bool set = r.value && *r.value;
+    const char* value = set ? r.value : tr(r.field == Field::Variant ? Key::NoVariant : Key::NoValue);
+    char formattedValue[32];
+    if (set && r.field == Field::Alpha) {
+      snprintf(formattedValue, sizeof(formattedValue), "%s%%", value);
+      value = formattedValue;
+    }
+    const bool swatch = set && (extra || r.field == Field::Color);
+    if (swatch) {
+      const auto rgb = os ? writeRgb(extra ? r.value : d.colorHex) : qidiColorById(d.qidiColorId).rgb;
+      writeSwatch(row, w - 36, 7, 28, rgb);
+    }
+    if (paired) {
+      writeText(row, key, 9, 1, swatch ? 101 : 130, 18, body, muted);
+      writeText(row, value, 9, 19, swatch ? 101 : 130, 22, heading, set ? ink : muted);
+    } else {
+      writeText(row, key, 11, 0, 110, 42, body, muted);
+      writeText(row, value, 122, 0, swatch ? 134 : 149, 42, heading, set ? ink : muted, LV_TEXT_ALIGN_RIGHT);
+      if (!swatch) label(row, LV_SYMBOL_RIGHT, 278, 0, 20, 42, body, mint);
+    }
+    if (paired && x == 8) x = 164;
+    else { x = 8; y += 46; }
+  }
+  button(root, tr(Key::Preview), pages == 1 ? 8 : 68, 188, pages == 1 ? 304 : 184, Screen::WriteReview, true);
 }
 
 void picker(lv_obj_t* root, const View& view, Screen screen) {
@@ -300,12 +387,15 @@ void picker(lv_obj_t* root, const View& view, Screen screen) {
   const bool maker=screen==Screen::ChooseManufacturer;
   const PickerOption* options=maker?view.manufacturers:view.format!=TagFormat::OpenSpoolNtag?nullptr:colors?view.openColors:screen==Screen::ChooseVariant?view.openVariants:view.openMaterials;
   const bool variants = screen == Screen::ChooseVariant;
-  header(root, tr(maker ? Key::Manufacturer : colors ? Key::Color : variants ? Key::Variant : Key::Material), Screen::Write);
-  label(root, view.format == TagFormat::QidiMifareClassic ? "QIDI" : "OpenSpool",
-        198, 2, 110, 42, body, mint, LV_TEXT_ALIGN_RIGHT);
+  writeHeader(root, tr(maker ? Key::Manufacturer : colors ? Key::Color : variants ? Key::Variant : Key::Material),
+              Screen::Write, tr(view.format == TagFormat::QidiMifareClassic ? Key::Qidi : Key::CatalogOpenSpool));
   const auto materials = materialCatalog(view.format);
   const auto subtypes = variantCatalog(view.format, view.tier);
   const uint8_t count = maker?view.manufacturerCount:options?(colors?view.openColorCount:variants?view.openVariantCount:view.openMaterialCount):colors ? colorCount(view.format) : variants ? subtypes.count : materials.count;
+  if (!count) {
+    writeText(root, tr(Key::CatalogEmpty), 12, 86, 296, 64, heading, muted, LV_TEXT_ALIGN_CENTER);
+    return;
+  }
   const uint8_t active = maker?view.manufacturerIndex:colors ? view.colorIndex : variants ? view.variantIndex : view.materialIndex;
   const uint8_t pages = (count + kItemsPerPage - 1) / kItemsPerPage;
   const uint8_t page = view.page < pages ? view.page : 0;
@@ -318,14 +408,12 @@ void picker(lv_obj_t* root, const View& view, Screen screen) {
     const char* name;
     if (colors) {
       const auto color = options?ColorChoice{0,options[index].rgb,options[index].name}:colorChoice(view.format, index);
-      auto* dot = surface(row, 8, 10, 22, 22, color.rgb, 6);
-      lv_obj_set_style_border_width(dot, 1, 0);
-      lv_obj_set_style_border_color(dot, lv_color_hex(selected ? deep : muted), 0);
+      auto* dot = writeSwatch(row, 7, 7, 28, color.rgb);
       if (selected) {
         // A contrasting check inside the swatch keeps the full name on one line.
         const uint32_t luma = 299*(color.rgb >> 16) + 587*((color.rgb >> 8) & 255)
                               + 114*(color.rgb & 255);
-        label(dot, LV_SYMBOL_OK, 0, 0, 20, 20, body, luma > 135000 ? deep : ink,
+        label(dot, LV_SYMBOL_OK, 0, 0, 26, 26, body, luma > 135000 ? deep : ink,
               LV_TEXT_ALIGN_CENTER);
       }
       name = color.name;
@@ -335,15 +423,13 @@ void picker(lv_obj_t* root, const View& view, Screen screen) {
     } else {
       name = materials.items[index].name;
     }
-    const int left = colors ? 36 : 10;
-    const int width = (selected && !colors ? 124 : 140) - left;
-    const bool wrap = lv_text_get_width(name, strlen(name), body, 0) > width;
-    label(row, name, left, wrap ? 4 : 0, width, wrap ? 34 : 42,
-          colors || wrap ? body : heading, selected ? deep : ink, LV_TEXT_ALIGN_LEFT, wrap);
+    const int left = colors ? 41 : 10;
+    const int width = (selected && !colors ? 124 : 142) - left;
+    writeText(row, name, left, 0, width, 42, colors ? body : heading, selected ? deep : ink);
     if (selected && !colors) label(row, LV_SYMBOL_OK, 126, 0, 20, 42, body, deep);
   }
-  pageArrow(root, 8, LV_SYMBOL_LEFT, page - 1, pages);
-  pageArrow(root, 212, LV_SYMBOL_RIGHT, page + 1, pages);
+  writeArrow(root, Screen::PickerPage, 8, 88, false, page, pages);
+  writeArrow(root, Screen::PickerPage, 224, 88, true, page, pages);
   char number[12];
   snprintf(number, sizeof(number), "%d / %d", page + 1, pages);
   label(root, number, 108, 188, 104, 44, heading, muted, LV_TEXT_ALIGN_CENTER);
@@ -353,17 +439,25 @@ void formats(lv_obj_t* root, const View& view) {
   header(root, tr(Key::TargetFormat), Screen::Home);
   const Screen options[] = {Screen::QidiSelect, Screen::OsBasicSelect,
                             Screen::OsStandardSelect, Screen::OsExtendedSelect};
+  const Key names[] = {Key::QidiTag, Key::FormatBasic, Key::FormatStandard, Key::FormatExtended};
   for (int i = 0; i < 4; ++i) {
-    const auto format = i ? TagFormat::OpenSpoolNtag : TagFormat::QidiMifareClassic;
-    const auto tier = static_cast<OpenSpoolTier>(i);
-    const bool active = view.format == format && (!i || view.tier == tier);
-    auto* choice = action(root, 8, 49 + 47*i, 304, 42, options[i], active);
-    label(choice, formatName(format, tier), 15, 0, 248, 42, heading, active ? deep : ink);
-    if (active) label(choice, LV_SYMBOL_OK, 267, 0, 26, 42, heading, deep);
+    const bool active = i ? view.format == TagFormat::OpenSpoolNtag && view.tier == OpenSpoolTier(i)
+                          : view.format == TagFormat::QidiMifareClassic;
+    auto* choice = action(root, 8 + (i % 2) * 156, 48 + (i / 2) * 96, 148, 88, options[i], active);
+    const auto accent = active ? deep : mint;
+    if (i) {
+      label(choice, tr(Key::CatalogOpenSpool), 12, 9, 100, 24, body, accent);
+      for (int j = 0; j < 3; ++j)
+        surface(choice, 13 + 19*j, 70, 15, 4, j < i ? accent : active ? 0x4ab9ac : line, 2);
+    } else {
+      auto* badge = surface(choice, 10, 7, 34, 30, 0x10352f, 9);
+      icon(badge, box_rfid, 5, 3);
+    }
+    label(choice, tr(names[i]), 12, i ? 34 : 43, 126, 28, heading, active ? deep : ink);
+    label(choice, active ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, 113, 9, 26, 24, body, accent, LV_TEXT_ALIGN_CENTER);
   }
 }
 
-// Both the write review and scan result use this same filament composition.
 // The filled rectangle remains visible around the winding, including black.
 void filament(lv_obj_t* parent, int y, const char* brand, const char* material,
               const char* variant, const char* colorText, uint32_t color,
@@ -414,12 +508,15 @@ void pickerHexClicked(lv_event_t* event) {
   pickerHexEdit = true;
   if (dispatch) dispatch(Screen::ColorHex, static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event)))));
 }
-constexpr int cpSquareX = 24, cpSquareY = 52;
-constexpr int cpSquareWidth = 150, cpSquareHeight = 94;
-constexpr int cpSquareBufferWidth = 120, cpSquareBufferHeight = 80;
-constexpr int cpHueX = 24, cpHueY = 154;
-constexpr int cpHueWidth = 272, cpHueHeight = 16;
-constexpr int cpHueBufferWidth = 148, cpHueBufferHeight = 8;
+// Integer 2x scaling keeps the RGB565 buffers to 8,832 bytes.
+constexpr int cpSquareX = 16, cpSquareY = 73;
+constexpr int cpSquareWidth = 160, cpSquareHeight = 96;
+constexpr int cpSquareBufferWidth = 80, cpSquareBufferHeight = 48;
+// Keep the hue slider in its own centered row above the picker. The side
+// margins make both endpoints reachable without brushing the display bezel.
+constexpr int cpHueX = 34, cpHueY = 49;
+constexpr int cpHueWidth = 252, cpHueHeight = 20;
+constexpr int cpHueBufferWidth = 144, cpHueBufferHeight = 4;
 uint16_t* cpPixelStorage = nullptr;
 uint16_t* cpSquarePixels = nullptr;
 uint16_t* cpHuePixels = nullptr;
@@ -505,17 +602,24 @@ const char* draftColor(const View& view) {
 }
 
 void colorMethods(lv_obj_t* root, const View& view) {
-  header(root, tr(Key::Color), Screen::Write);
-  const Key keys[] = {Key::ColorList, Key::HexColor, Key::ColorPicker};
-  const Screen targets[] = {Screen::ChooseColor, Screen::ColorHex, Screen::ColorPicker};
-  for (int i = 0; i < 3; ++i) {
-    auto* row = action(root, 8, 48 + 48*i, 304, 44, targets[i], false, uint8_t(view.editField));
-    label(row, tr(keys[i]), 12, 0, 245, 44, heading);
-    label(row, LV_SYMBOL_RIGHT, 268, 0, 24, 44, heading, mint);
-  }
-  if (view.editField >= Field::Extra1) {
-    edited[0] = 0;
-    button(root, tr(Key::CatalogDelete), 8, 192, 304, Screen::ApplyValue);
+  const char* hex = draftColor(view);
+  const bool extra = view.editField >= Field::Extra1;
+  char number[32];
+  if (extra) snprintf(number, sizeof(number), tr(Key::ExtraColorNumber),
+                      1 + unsigned(view.editField) - unsigned(Field::Extra1));
+  writeHeader(root, extra ? number : tr(Key::Color), Screen::Write, *hex ? hex : tr(Key::NoValue));
+  const Key keys[] = {Key::ColorList, Key::HexColor, Key::ColorPicker, Key::CatalogDelete};
+  const Screen targets[] = {Screen::ChooseColor, Screen::ColorHex, Screen::ColorPicker, Screen::ApplyValue};
+  const char* symbols[] = {LV_SYMBOL_LIST, LV_SYMBOL_KEYBOARD, LV_SYMBOL_TINT, LV_SYMBOL_TRASH};
+  const int h = extra ? 42 : 57;
+  if (extra) edited[0] = 0;
+  for (int i = 0; i < (extra ? 4 : 3); ++i) {
+    const bool remove = i == 3;
+    auto* row = action(root, 8, 48 + (h + 5)*i, 304, h, targets[i], false, uint8_t(view.editField));
+    auto* badge = surface(row, 8, (h - 32)/2, 34, 32, remove ? 0x4a2228 : 0x10352f, 9);
+    label(badge, symbols[i], 0, 0, 34, 32, heading, remove ? problem : mint, LV_TEXT_ALIGN_CENTER);
+    writeText(row, tr(keys[i]), 54, 0, 216, h, heading, remove ? problem : ink);
+    if (!remove) label(row, LV_SYMBOL_RIGHT, 274, 0, 22, h, body, mint);
   }
 }
 
@@ -547,7 +651,7 @@ void keyPressed(lv_event_t* event) {
 void entryKey(lv_obj_t* root, const char* text, int x, int y, int w, int h, char key) {
   auto* item = surface(root, x, y, w, h, panel, 7);
   lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
-  if (editingId) lv_obj_set_style_bg_color(item, lv_color_hex(line), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(item, lv_color_hex(line), LV_STATE_PRESSED);
   lv_obj_add_event_cb(item, keyPressed, LV_EVENT_CLICKED, reinterpret_cast<void*>(uintptr_t(key)));
   label(item, text, 0, 0, w, h, heading, ink, LV_TEXT_ALIGN_CENTER);
 }
@@ -575,31 +679,40 @@ void editPage(lv_obj_t* root, const View& view, bool hex) {
   if (view.editField==Field::Diameter) {
     for(int i=0;i<2;++i) {
       const char* size=i?"2.85":"1.75";
-      auto* item=surface(root,8,56+i*64,304,58,panel);
+      const bool active = !strcmp(size, d.diameter);
+      auto* item = surface(root, 8, 52 + i * 92, 304, 84, active ? mint : panel);
+      lv_obj_set_style_bg_color(item, lv_color_hex(line), LV_STATE_PRESSED);
       lv_obj_add_flag(item,LV_OBJ_FLAG_CLICKABLE);
       lv_obj_add_event_cb(item,[](lv_event_t* e){
         snprintf(edited,sizeof(edited),"%s",static_cast<const char*>(lv_event_get_user_data(e)));
         dispatch(Screen::ApplyValue,0);
       },LV_EVENT_CLICKED,const_cast<char*>(size));
       char units[16]; snprintf(units,sizeof(units),"%s mm",size);
-      label(item,units,0,0,304,58,heading,ink,LV_TEXT_ALIGN_CENTER);
+      surface(item, 18, i ? 22 : 29, i ? 40 : 26, i ? 40 : 26, active ? deep : mint, 20);
+      label(item, units, 65, 0, 174, 84, title, active ? deep : ink, LV_TEXT_ALIGN_CENTER);
+      if (active) label(item, LV_SYMBOL_OK, 248, 0, 44, 84, heading, deep, LV_TEXT_ALIGN_CENTER);
     }
     return;
   }
   if(hex && pickerHexEdit) pickerHexEdit=false;
   else if(hex) snprintf(edited,sizeof(edited),"#%.6s",*value=='#'?value+1:value);
   else snprintf(edited,sizeof(edited),"%s",value);
-  editedLabel=label(root,edited,12,43,200,30,heading);
-  if(hex)sample=surface(root,246,46,62,24,line,5);
-  const char* keys=hex?"0123456789ABCDEF":"1234567890";
-  const int cols=hex?4:5, step=304/cols;
-  const int h=hex?26:48;
-  for(unsigned i=0;keys[i];++i){
-    char key[2]={keys[i],0};
-    entryKey(root,key,8+(i%cols)*step,76+(i/cols)*(h+2),step-2,h,keys[i]);
+  auto* field = surface(root, 8, 48, 304, 34, 0x0d1a26, 8);
+  editedLabel = label(field, edited, 12, 0, 244, 34, heading, mint);
+  if (hex) sample = writeSwatch(field, 269, 4, 26, line);
+  const char* keys = "1234567890ABCDEF";
+  const int h = hex ? 31 : 48;
+  for (int i = 0; i < (hex ? 16 : 10); ++i) {
+    char key[2] = {keys[i], 0};
+    const int cols = i < 10 ? 5 : 6;
+    const int pos = i < 10 ? i % 5 : i - 10;
+    const int x = 308 * pos / cols;
+    entryKey(root, key, 8 + x, 86 + (i < 10 ? i / 5 : 2) * (h + 3),
+             308 * (pos + 1) / cols - x - 4, h, keys[i]);
   }
-  entryKey(root,LV_SYMBOL_BACKSPACE,8,190,88,44,'<');
-  accept=button(root,hex?LV_SYMBOL_OK:tr(Key::Confirm),104,190,208,Screen::ApplyValue,true);
+  entryKey(root, LV_SYMBOL_BACKSPACE, 8, 188, 88, 44, '<');
+  accept = button(root, tr(Key::Confirm), 104, 188, 208, Screen::ApplyValue, true);
+  if (hex) lv_obj_set_style_bg_color(accept, lv_color_hex(muted), LV_STATE_DISABLED);
   syncEntry();
 }
 
@@ -645,7 +758,7 @@ void colorPicker(lv_obj_t* root,const View& view) {
   cpSquarePixels = cpPixelStorage;
   cpHuePixels = reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(cpPixelStorage) + squareBytes);
   const char* hex=draftColor(view);
-  const uint32_t rgb=*hex?strtoul(*hex=='#'?hex+1:hex,nullptr,16):0xffffff;
+  const uint32_t rgb = *hex ? writeRgb(hex) : 0xffffff;
   cpRgbToHsv(uint8_t(rgb>>16),uint8_t(rgb>>8),uint8_t(rgb));
   cpSquare=lv_canvas_create(root);
   lv_canvas_set_buffer(cpSquare,cpSquarePixels,cpSquareBufferWidth,cpSquareBufferHeight,LV_COLOR_FORMAT_RGB565);
@@ -671,12 +784,14 @@ void colorPicker(lv_obj_t* root,const View& view) {
   lv_obj_add_flag(cpHueTouch,LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(cpHueTouch,cpPointer,LV_EVENT_PRESSED,nullptr);
   lv_obj_add_event_cb(cpHueTouch,cpPointer,LV_EVENT_PRESSING,nullptr);
-  sample=surface(root,184,52,112,64,0xffffff,8);
-  auto* hexField=surface(root,184,122,112,26,panel,5);
+  sample = surface(root, 186, 73, 118, 54, 0xffffff, 9);
+  auto* hexField = surface(root, 186, 132, 118, 37, panel, 8);
+  lv_obj_set_style_bg_color(hexField, lv_color_hex(line), LV_STATE_PRESSED);
   lv_obj_set_user_data(hexField,reinterpret_cast<void*>(static_cast<uintptr_t>(view.editField)));
   lv_obj_add_flag(hexField,LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(hexField,pickerHexClicked,LV_EVENT_CLICKED,nullptr);
-  editedLabel=label(hexField,"",0,0,102,26,body,ink,LV_TEXT_ALIGN_CENTER);
+  editedLabel = label(hexField, "", 3, 0, 88, 37, body, ink, LV_TEXT_ALIGN_CENTER);
+  label(hexField, LV_SYMBOL_EDIT, 92, 0, 22, 37, body, mint);
   cpCursor=lv_obj_create(root);
   lv_obj_remove_style_all(cpCursor);
   lv_obj_remove_flag(cpCursor,LV_OBJ_FLAG_CLICKABLE);
@@ -686,6 +801,8 @@ void colorPicker(lv_obj_t* root,const View& view) {
   lv_obj_set_style_border_width(cpCursor,2,0);
   lv_obj_set_style_border_color(cpCursor,lv_color_hex(0xffffff),0);
   lv_obj_set_style_radius(cpCursor,7,0);
+  lv_obj_set_style_outline_width(cpCursor, 1, 0);
+  lv_obj_set_style_outline_color(cpCursor, lv_color_hex(ground), 0);
   cpHueCursor=lv_obj_create(root);
   lv_obj_remove_style_all(cpHueCursor);
   lv_obj_remove_flag(cpHueCursor,LV_OBJ_FLAG_CLICKABLE);
@@ -697,52 +814,36 @@ void colorPicker(lv_obj_t* root,const View& view) {
   cpRenderHue();
   cpUpdateText();
   cpPlaceMarkers();
-  button(root,tr(Key::Confirm),8,190,304,Screen::ApplyValue,true);
+  button(root,tr(Key::Confirm),8,188,304,Screen::ApplyValue,true);
 }
 
 void review(lv_obj_t* root, const View& view) {
-  header(root, tr(Key::Preview), Screen::Write);
-  auto* canvas = surface(root, 8, 49, 304, 105, panel);
-  const TagRecord* record = view.draft && view.draft->format != TagFormat::Unknown
-                              ? view.draft : nullptr;
-  const auto material = materialCatalog(view.format);
-  ColorChoice color = colorChoice(view.format, view.colorIndex);
-  const char* brand = formatName(view.format, view.tier);
-  const char* materialName = material.count?material.items[0].name:"";
-  const char* variant = variantCatalog(view.format, view.tier).at(view.variantIndex);
-  const char* colorName = color.name;
-  if (record) {
-    brand = record->brand;
-    if (record->material[0]) materialName = record->material;
-    if (record->format == TagFormat::OpenSpoolNtag) {
-      variant = record->subtype;
-      if (record->colorHex[0]) {
-        const char* hex = record->colorHex + (record->colorHex[0] == '#' ? 1 : 0);
-        color.rgb = strtoul(hex, nullptr, 16);
-        if (strlen(hex) == 8) color.rgb >>= 8;
-        colorName = view.colorCaption?view.colorCaption:record->colorHex;
-      }
-    } else {
-      color = qidiColorById(record->qidiColorId);
-      colorName = color.name;
-      variant = nullptr;
-    }
-  }
+  if (!view.draft) return;
+  const auto& d = *view.draft;
+  const bool os = view.format == TagFormat::OpenSpoolNtag;
+  writeHeader(root, tr(Key::Preview), Screen::Write, formatName(view.format, view.tier));
+  const uint32_t rgb = os ? writeRgb(d.colorHex) : qidiColorById(d.qidiColorId).rgb;
   char hex[8];
-  snprintf(hex, sizeof(hex), "#%06lX", static_cast<unsigned long>(color.rgb));
-  auto* previewCard = surface(root, 8, 49, 304, 105, panel, 12);
-  auto* swatch = surface(previewCard, 9, 9, 92, 87, color.rgb, 11);
-  icon(swatch, box_spool, 6, 6);
-  label(previewCard, brand, 112, 6, 178, 19, body, mint);
-  label(previewCard, materialName, 112, 23, 178, 31, title);
-  if (variant && *variant) label(previewCard, variant, 112, 52, 178, 18, body, muted);
-  auto* colorChip = surface(previewCard, 112, 75, 178, 22, 0x0b1a27, 8);
-  surface(colorChip, 5, 5, 14, 12, color.rgb, 4);
-  label(colorChip, colorName && *colorName ? colorName : hex, 25, 0, 147, 22, body, ink);
-  message = label(root, tr(Key::OverwriteTag), 8, 158, 304, 34, body,
+  snprintf(hex, sizeof(hex), "#%06lX", static_cast<unsigned long>(rgb));
+  auto* card = surface(root, 8, 48, 304, 100, panel, 12);
+  auto* swatch = surface(card, 7, 6, 104, 72, rgb, 10);
+  icon(swatch, box_spool, 4, 0);
+  label(card, hex, 7, 79, 104, 18, body, muted, LV_TEXT_ALIGN_CENTER);
+  writeText(card, d.brand, 121, 5, 174, 18, body, mint);
+  writeText(card, d.material, 120, 23, 176, 30, title);
+  if (os && *d.subtype) writeText(card, d.subtype, 121, 53, 174, 18, body, muted);
+  auto* palette = surface(card, 120, 72, 176, 23, 0x0b1a27, 8);
+  const int count = os ? std::min(4, int(d.additionalColorCount)) : 0;
+  surface(palette, 5, 5, 14, 13, rgb, 4);
+  for (int i = 0; i < count; ++i)
+    surface(palette, 21 + i * 16, 5, 14, 13, writeRgb(d.additionalColorHex[i]), 4);
+  const int x = 25 + count * 16;
+  writeText(palette, view.colorCaption && *view.colorCaption ? view.colorCaption : hex,
+            x, 0, 172 - x, 23, body);
+  message = label(root, tr(Key::OverwriteTag), 8, 149, 304, 38, body,
                   amber, LV_TEXT_ALIGN_CENTER, true);
-  button(root, tr(Key::Cancel), 8, 192, 138, Screen::Home);
-  button(root, tr(Key::Write), 154, 192, 158, Screen::WriteNow, true);
+  button(root, tr(Key::Cancel), 8, 188, 138, Screen::Home);
+  button(root, tr(Key::Write), 154, 188, 158, Screen::WriteNow, true);
 }
 
 void integration(lv_obj_t* root, const View& view) {
@@ -778,9 +879,11 @@ void u1HeadActions(lv_obj_t* root, const View& view) {
   label(card, *summary ? summary : tr(Key::NoValue), 40, 0, 254, 39, heading);
   const Key keys[] = {Key::U1FindById, Key::U1FindByMaker, Key::IntegrationSendTag};
   const Screen events[] = {Screen::U1BrowseId, Screen::U1BrowseVendors, Screen::IntegrationSendTag};
-  for (uint8_t i = 0; i < 3; ++i) {
+  const uint8_t first=view.spoolmanSupportEnabled?0:2;
+  for (uint8_t i = first; i < 3; ++i) {
+    const uint8_t rowIndex=i-first;
     const bool primary = i == 2 && !view.integrationBusy;
-    auto* row = action(root, 8, 92 + i * 41, 304, 37, events[i], primary, head);
+    auto* row = action(root, 8, 92 + rowIndex * 41, 304, 37, events[i], primary, head);
     if (view.integrationBusy) lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
     label(row, tr(keys[i]), 12, 0, 260, 37, heading, primary ? deep : ink);
     label(row, LV_SYMBOL_RIGHT, 276, 0, 20, 37, body, primary ? deep : mint, LV_TEXT_ALIGN_CENTER);
@@ -854,7 +957,16 @@ void spoolmanDetail(lv_obj_t* root,const View& view) {
   const char* icons[]={"i",LV_SYMBOL_UPLOAD,LV_SYMBOL_PLUS,LV_SYMBOL_TRASH};
   const Screen events[]={Screen::SpoolmanInfo,Screen::IntegrationSpoolToU1,Screen::SpoolmanAssignTag,Screen::SpoolmanDeleteTags};
   lv_obj_t* deleteButton=nullptr;
-  for(uint8_t i=0;i<4;i++){auto* b=action(root,8+i*62,181,56,48,events[i],i==1);if(i==3)deleteButton=b;label(b,icons[i],0,0,56,48,heading,i==1?deep:mint,LV_TEXT_ALIGN_CENTER);}
+  uint8_t slot=0;
+  for(uint8_t i=0;i<4;i++){
+    if(i==1&&!view.u1SupportEnabled)continue;
+    const uint8_t count=view.u1SupportEnabled?4:3;
+    const int width=count==4?56:72, gap=count==4?6:8;
+    auto* b=action(root,8+slot*(width+gap),181,width,48,events[i],i==1);
+    if(i==3)deleteButton=b;
+    label(b,icons[i],0,0,width,48,heading,i==1?deep:mint,LV_TEXT_ALIGN_CENTER);
+    ++slot;
+  }
   if(deleteButton&&!view.spoolmanHasTags){lv_obj_clear_flag(deleteButton,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_state(deleteButton,LV_STATE_DISABLED);lv_obj_set_style_bg_color(deleteButton,lv_color_hex(line),LV_STATE_DISABLED);}
   auto* cancel=action(root,256,181,56,48,Screen::SpoolmanCancelDetail);label(cancel,LV_SYMBOL_CLOSE,0,0,56,48,heading,ink,LV_TEXT_ALIGN_CENTER);
 }
@@ -1409,19 +1521,20 @@ void showWriteSuccess() {
   auto* overlay = surface(lv_screen_active(), 0, 0, 320, 240, ground, 0);
   lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_opa(overlay, LV_OPA_80, 0);
-  auto* card = surface(overlay, 12, 42, 296, 156, panel, 14);
-  auto* badge = surface(card, 123, 10, 50, 50, mint, 25);
-  label(badge, LV_SYMBOL_OK, 0, 0, 50, 50, heading, deep, LV_TEXT_ALIGN_CENTER);
-  label(card, tr(Key::TagCreated), 8, 62, 280, 32, heading, ink, LV_TEXT_ALIGN_CENTER);
-  button(card, tr(Key::Cancel), 18, 102, 260, Screen::Home);
+  auto* card = surface(overlay, 12, 31, 296, 178, panel, 14);
+  auto* badge = surface(card, 126, 12, 44, 44, mint, 22);
+  label(badge, LV_SYMBOL_OK, 0, 0, 44, 44, heading, deep, LV_TEXT_ALIGN_CENTER);
+  label(card, tr(Key::TagCreated), 8, 59, 280, 28, heading, ink, LV_TEXT_ALIGN_CENTER);
+  label(card, tr(Key::WriteVerified), 8, 88, 280, 22, body, mint, LV_TEXT_ALIGN_CENTER);
+  button(card, tr(Key::Close), 12, 122, 272, Screen::Home);
   lv_obj_delete_delayed(overlay, 3000);
 }
 
 void showWriteValidationError(const char* text) {
-  auto* toast = surface(lv_screen_active(), 8, 166, 304, 60, 0x4a2228, 10);
-  lv_obj_set_style_border_width(toast, 1, 0);
-  lv_obj_set_style_border_color(toast, lv_color_hex(problem), 0);
-  label(toast, text ? text : "", 8, 4, 288, 52, body, ink, LV_TEXT_ALIGN_CENTER, true);
+  auto* toast = surface(lv_screen_active(), 8, 110, 304, 72, 0x4a2228, 10);
+  lv_obj_add_flag(toast, LV_OBJ_FLAG_CLICKABLE);
+  label(toast, LV_SYMBOL_WARNING, 6, 0, 32, 72, heading, problem, LV_TEXT_ALIGN_CENTER);
+  label(toast, text ? text : "", 42, 7, 253, 58, body, ink, LV_TEXT_ALIGN_LEFT, true);
   lv_obj_delete_delayed(toast, 2500);
 }
 
@@ -1579,7 +1692,7 @@ void closeHotspot() { if (hotspotOverlay) lv_obj_delete(hotspotOverlay); hotspot
 
 void result(const TagRecord& record, const char* uid, const char* colorName,
             uint32_t color, bool detailsEnabled, const TagRecord* displayRecord,
-            float remainingWeight) {
+            float remainingWeight, bool u1SupportEnabled) {
   closeResult();
   popup = surface(lv_screen_active(), 0, 0, 320, 240, ground, 0);
   lv_obj_add_flag(popup, LV_OBJ_FLAG_CLICKABLE);
@@ -1605,17 +1718,26 @@ void result(const TagRecord& record, const char* uid, const char* colorName,
   }
   filament(card, 42, shown.brand, shown.material, displayRecord || !qidi ? shown.subtype : nullptr, value, color);
   tagFooter(card,uid,remainingWeight);
-  if (detailsEnabled) {
+  if (detailsEnabled && u1SupportEnabled) {
     button(card, tr(Key::Cancel), 6, 174, 122, Screen::CloseTagPopup);
     auto* info = action(card, 132, 174, 42, 44, Screen::TagDetails);
     auto* infoBadge = surface(info, 9, 10, 24, 24, mint, 12);
     label(infoBadge, "i", 0, 0, 24, 24, heading, deep, LV_TEXT_ALIGN_CENTER);
     button(card, tr(Key::U1Button), 178, 174, 42, Screen::TagToU1);
     button(card, LV_SYMBOL_COPY, 224, 174, 74, Screen::CopyTag, true);
-  } else {
+  } else if(detailsEnabled) {
+    button(card, tr(Key::Cancel), 6, 174, 122, Screen::CloseTagPopup);
+    auto* info = action(card, 132, 174, 42, 44, Screen::TagDetails);
+    auto* infoBadge = surface(info, 9, 10, 24, 24, mint, 12);
+    label(infoBadge, "i", 0, 0, 24, 24, heading, deep, LV_TEXT_ALIGN_CENTER);
+    button(card, LV_SYMBOL_COPY, 178, 174, 120, Screen::CopyTag, true);
+  } else if(u1SupportEnabled) {
     button(card, tr(Key::Cancel), 6, 174, 132, Screen::CloseTagPopup);
     button(card, tr(Key::U1Button), 142, 174, 54, Screen::TagToU1);
     button(card, LV_SYMBOL_COPY, 200, 174, 98, Screen::CopyTag, true);
+  } else {
+    button(card, tr(Key::Cancel), 6, 174, 170, Screen::CloseTagPopup);
+    button(card, LV_SYMBOL_COPY, 182, 174, 116, Screen::CopyTag, true);
   }
 }
 

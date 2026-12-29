@@ -5,7 +5,13 @@
 
 // Run network operations on a worker, never in the LVGL or web callback.
 namespace boxrfid { namespace integration {
-struct Config { String spoolmanUrl; String u1Host; uint16_t u1Port = 7125; };
+struct Config {
+  String spoolmanUrl;
+  String u1Host;
+  uint16_t u1Port = 7125;
+  bool u1Enabled = true;
+  bool spoolmanEnabled = true;
+};
 enum Result : int { Ok=200, Transport=-1, Invalid=-2, Unavailable=-3,
   Printing=-4, SensorUnknown=-5, ConfirmRequired=-6, Rejected=-7,
   ReadbackFailed=-8, InventoryMismatch=-9, UidNotFound=-12, UidAmbiguous=-13 };
