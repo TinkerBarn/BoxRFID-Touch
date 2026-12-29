@@ -1,6 +1,6 @@
 # BoxRFID-Touch V5.0.0
 
-A standalone RFID/NFC reader and writer for the ESP32-2432S028R CYD with PN532. V5.0.0 is a major update: the touchscreen UI has been rebuilt with LVGL, the web interface now covers the device's key settings, and OpenSpool is supported directly alongside QIDI and Snapmaker U1 workflows.
+A standalone RFID/NFC reader and writer for the ESP32-2432S028R CYD with PN532. V5.0.0 is a major update: the touchscreen UI has been rebuilt with LVGL, the web interface now covers the device's key settings, and OpenSpool is supported directly alongside QIDI and Snapmaker U1 workflows. Snapmaker U1 and Spoolman are optional integrations and can each be enabled or disabled in the web interface, so the device remains useful if you use neither service.
 
 [Open the BoxRFID-Touch Web Installer](https://tinkerbarn.github.io/BoxRFID-Touch/) · [V5.0.0 release notes](docs/releases/v5.0.0.md) · [All V5.0.0 screenshots](docs/screenshots/v5.0.0/README.md)
 
@@ -15,6 +15,7 @@ A standalone RFID/NFC reader and writer for the ESP32-2432S028R CYD with PN532. 
 - Load QIDI's `officiall_filas_list.cfg` by uploading a file or fetching it directly from the configured QIDI printer.
 - Web interface for Wi-Fi and device settings, integration configuration, catalog management, logs, display captures, and firmware upload.
 - Enable or disable Snapmaker U1 and Spoolman integrations from the web settings; their related options are shown only when enabled.
+- Snapmaker U1 and Spoolman are optional: use BoxRFID-Touch without either integration, or enable only the one you need.
 - Update firmware over the local web interface after the initial V5.0.0 installation.
 - Touchscreen and web interface available in **English, German, and French**.
 
